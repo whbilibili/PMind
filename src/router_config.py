@@ -22,10 +22,13 @@ doc_type 映射（与 INDEX-002 一致）：
 from typing import Dict
 
 from llama_index.core import VectorStoreIndex
+from llama_index.core.postprocessor import SimilarityPostprocessor
 from llama_index.core.query_engine import RetrieverQueryEngine
 from llama_index.core.tools import QueryEngineTool
 from llama_index.core.vector_stores import MetadataFilter, MetadataFilters, FilterOperator
 from llama_index.llms.openai_like import OpenAILike
+
+from src.config import settings
 
 # ── 5 个子引擎的自然语言描述 ──────────────────────────────────────────────────
 # 描述越精准，路由器的判断越准确。
@@ -87,19 +90,23 @@ def build_per_doctype_engines(
     index: VectorStoreIndex,
     llm: OpenAILike,
     top_k: int = 6,
+    similarity_cutoff: float = None,
 ) -> Dict[str, RetrieverQueryEngine]:
     """
     为每个 doc_type 构建独立的 RetrieverQueryEngine，使用 metadata 过滤器
-    限制检索范围只在对应文档内。
+    限制检索范围只在对应文档内，并应用 SIMILARITY_CUTOFF 过滤低质量节点。
 
     Args:
         index: 已加载的 VectorStoreIndex（子节点 collection）
         llm: 已初始化的 LLM 实例
         top_k: 每个子引擎的检索数量
+        similarity_cutoff: 向量相似度阈值，低于此值的节点被过滤。
+                           None 时使用 settings.SIMILARITY_CUTOFF（默认 0.5）。
 
     Returns:
         dict[doc_type, RetrieverQueryEngine]
     """
+    cutoff = similarity_cutoff if similarity_cutoff is not None else settings.SIMILARITY_CUTOFF
     engines: Dict[str, RetrieverQueryEngine] = {}
 
     for doc_type, config in TOOL_CONFIGS.items():
@@ -119,9 +126,14 @@ def build_per_doctype_engines(
             filters=filters,
         )
 
+        # SimilarityPostprocessor：过滤向量相似度低于 cutoff 的节点
+        # router 子引擎使用纯向量检索，分数为真实余弦相似度 [0,1]，适合 cutoff 过滤
+        similarity_filter = SimilarityPostprocessor(similarity_cutoff=cutoff)
+
         engine = RetrieverQueryEngine.from_args(
             retriever=retriever,
             llm=llm,
+            node_postprocessors=[similarity_filter],
             streaming=False,
             response_mode="compact",
         )

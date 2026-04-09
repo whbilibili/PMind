@@ -44,7 +44,10 @@ class Settings:
     # ── 检索配置 ───────────────────────────────────────────────
     TOP_K: int = field(default_factory=lambda: int(os.getenv("TOP_K", "6")))
     MIN_SCORE: float = field(default_factory=lambda: float(os.getenv("MIN_SCORE", "0.3")))
-    SIMILARITY_CUTOFF: float = field(default_factory=lambda: float(os.getenv("SIMILARITY_CUTOFF", os.getenv("MIN_SCORE", "0.3"))))
+    # SIMILARITY_CUTOFF：向量相似度过滤阈值，低于此值的节点被丢弃。
+    # 默认 0.5（比旧版 MIN_SCORE=0.3 更严格），可通过 .env 覆盖。
+    # 注意：仅对向量检索分数有效，RRF 融合分数（约 0-0.016）不受此约束。
+    SIMILARITY_CUTOFF: float = field(default_factory=lambda: float(os.getenv("SIMILARITY_CUTOFF", "0.5")))
 
     # ── 路径配置 ───────────────────────────────────────────────
     DOCS_DIR: str = field(default_factory=lambda: os.getenv("DOCS_DIR", "./docs"))

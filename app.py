@@ -45,7 +45,11 @@ async def on_chat_start():
 - 📚 **技能学习路径**：必读书单、课程推荐、实战建议
 - 💼 **面试准备**：高频题目、回答框架、加分项
 
-> 🤖 当前模型：**{settings.LLM_MODEL}**
+> ⚙️ **当前配置**
+> - 🤖 LLM 模型：`{settings.LLM_MODEL}`
+> - 🔢 Embedding：`{settings.EMBED_MODEL}`
+> - 📦 召回数量：TOP_K = `{settings.TOP_K}`
+> - 🎯 相似度阈值：SIMILARITY_CUTOFF = `{settings.SIMILARITY_CUTOFF}`
 
 你可以问我任何关于AI时代产品经理的问题，比如：
 - "AI时代哪些PM工作会被替代？"

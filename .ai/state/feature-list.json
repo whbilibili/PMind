@@ -237,7 +237,7 @@
       "task_id": "QUERY-002",
       "description": "将 MIN_SCORE 阈值从 0.3 调整为 0.5，并在 src/config.py 中新增 SIMILARITY_CUTOFF 配置项，同时在 app.py 的欢迎消息中增加当前配置参数的展示",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.config import settings; assert settings.SIMILARITY_CUTOFF == 0.5\"",
       "metadata": {
         "files_affected": [

@@ -1,20 +1,23 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 4 进行中，QUERY-001 已完成，下一步 QUERY-002
+# 当前阶段：Phase 4 完成，下一步 Phase 5 - 检索后优化（POSTRET-001）
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：QUERY-002（SIMILARITY_CUTOFF 阈值调整，依赖 INFRA-001 已完成）**
+**当前首要任务：POSTRET-001（BGE Reranker，依赖 RETRIEVAL-001 已完成）**
 
-目标：
-- 将 MIN_SCORE 阈值从 0.3 调整为 0.5
-- 在 src/config.py 中新增 SIMILARITY_CUTOFF 配置项（已存在，需确认默认值）
-- 在 app.py 的欢迎消息中增加当前配置参数的展示
-- .env.example 补充 SIMILARITY_CUTOFF 说明
+目标：在 src/engine.py 中集成 BGE Reranker：
+- 向量检索先召回 TOP_K*3=18 个候选节点
+- 再用 FlagEmbeddingReranker（BAAI/bge-reranker-base）精选出 TOP_K=6 个
+- 替换现有的纯相似度过滤
+- pyproject.toml 新增 llama-index-postprocessor-flag-embedding-reranker 依赖
 
-注意：src/config.py 中 SIMILARITY_CUTOFF 已存在（INFRA-001 时创建），但默认值可能仍是 0.3，需改为 0.5。
+注意：
+- 决策 3：Reranker 选用 BAAI/bge-reranker-base（本地运行，约 1.1GB），首次运行自动下载
+- 当前 load_query_engine 的 node_postprocessors 只有 _ChildToParentPromoter，需在其前插入 Reranker
+- Reranker 应在 AutoMerging 之后、_ChildToParentPromoter 之前运行（先合并父节点，再 rerank）
 
 ---
 
@@ -66,8 +69,12 @@ _RouterEngineWithMetadata 包装器通过解析 source_nodes 的 doc_type 推断
 生成假设答案，再用变换后的 QueryBundle 驱动底层检索。
 include_original=True：同时保留原始问题向量，提高鲁棒性。
 假设答案通过 logger.debug 记录，不展示给用户。
-验证：load_query_engine(use_hyde=True).query('请假怎么办') → 5 个 source_nodes ✅
-load_query_engine(use_hyde=False).query('请假怎么办') → 6 个 source_nodes ✅（降级路径正常）
+
+**决策 12：QUERY-002 SIMILARITY_CUTOFF 作用范围**
+SIMILARITY_CUTOFF=0.5 仅对向量检索分数（真实余弦相似度 [0,1]）有效。
+主引擎（load_query_engine）使用 RRF 融合分数，不适合 cutoff 过滤（决策 8）。
+Router 子引擎（build_per_doctype_engines）使用纯向量检索，已加入 SimilarityPostprocessor。
+验证：settings.SIMILARITY_CUTOFF == 0.5 ✅
 
 ---
 
@@ -78,7 +85,6 @@ load_query_engine(use_hyde=False).query('请假怎么办') → 6 个 source_node
 
 **已知卡点 2：RouterQueryEngine 的路由准确率（已解决）**
 解决方案：RouterQueryEngine 配置 selector_mode="multi"，允许同时查询多个子引擎并合并结果。
-实测：'面试时如何回答RAG和Fine-tuning的选择' → ['interview', 'methodology']，路由准确。
 
 **已知卡点 3：CondensePlusContextChatEngine 与 Chainlit 的集成**
 解决方案：在 cl.on_chat_start 中初始化 ChatEngine 并存入 cl.user_session。
@@ -88,27 +94,26 @@ load_query_engine(use_hyde=False).query('请假怎么办') → 6 个 source_node
 解决方案：RAGAS 支持自定义 LLM，配置 ragas.llms.LangchainLLMWrapper 指向内网 API。
 
 **已知卡点 5：HyDE 验证时遇到 API 限流（429）**
-原因：上一个 Session（RETRIEVAL-003）刚刚消耗了大量 API 配额。
 解决方案：等待 65 秒后重试，验证通过。非代码问题，无需修改。
 
 ---
 
 ### [Next Steps]
 
-**QUERY-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 QUERY-002：**
+**QUERY-002 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 POSTRET-001：**
 
-QUERY-001 完成内容：
-- load_query_engine() 新增 use_hyde: bool = True 参数，默认开启
-- _HyDEQueryEngineWrapper：包装底层引擎，在 query() 中先应用 HyDEQueryTransform
-- include_original=True：同时保留原始问题向量，提高鲁棒性
-- 假设答案通过 logger.debug 记录，不展示给用户
-- 验证通过：use_hyde=True → 5 nodes，use_hyde=False → 6 nodes ✅
+QUERY-002 完成内容：
+- src/config.py：SIMILARITY_CUTOFF 默认值改为 0.5（不再 fallback 到 MIN_SCORE）
+- src/router_config.py：build_per_doctype_engines 加入 SimilarityPostprocessor(cutoff=0.5)
+- app.py：欢迎消息新增配置参数展示（LLM_MODEL、EMBED_MODEL、TOP_K、SIMILARITY_CUTOFF）
+- .env.example：补充 SIMILARITY_CUTOFF=0.5 及详细注释
+- 验证通过：settings.SIMILARITY_CUTOFF == 0.5 ✅
 
-QUERY-002 任务要点：
-1. 确认 src/config.py 中 SIMILARITY_CUTOFF 默认值，改为 0.5
-2. 在 src/engine.py 中将 SimilarityPostprocessor 的 cutoff 改用 settings.SIMILARITY_CUTOFF
-3. 在 app.py 欢迎消息中展示当前配置参数（TOP_K、SIMILARITY_CUTOFF、LLM_MODEL 等）
-4. .env.example 补充 SIMILARITY_CUTOFF=0.5 及注释说明
-5. 验证：from src.config import settings; assert settings.SIMILARITY_CUTOFF == 0.5
+POSTRET-001 任务要点：
+1. pyproject.toml 新增 llama-index-postprocessor-flag-embedding-reranker 依赖
+2. 在 load_query_engine() 中，将候选召回数从 TOP_K*2 改为 TOP_K*3（18个）
+3. 在 node_postprocessors 中，_ChildToParentPromoter 之前插入 FlagEmbeddingReranker
+4. Reranker 模型：BAAI/bge-reranker-base（首次运行自动下载，约 1.1GB）
+5. 验证：query('如何设计AI功能的评估体系') 打印各节点 reranker 分数
 
-**QUERY-002 依赖 INFRA-001（已完成），优先级 2-Medium**
+**POSTRET-001 依赖 RETRIEVAL-001（已完成），优先级 1-High**
