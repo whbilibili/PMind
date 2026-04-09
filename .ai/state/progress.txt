@@ -1,19 +1,20 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 1 - 基础设施重构（INFRA-001 已完成，INFRA-002 待开始）
+# 当前阶段：Phase 2 - 索引层优化（INFRA-001/002 已完成，INDEX-001 待开始）
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：INFRA-001 → INFRA-002（必须串行完成，后续所有任务的前置依赖）**
+**当前首要任务：INDEX-001（分层索引，依赖 INFRA-002 已完成）**
 
-从 INFRA-001 开始，目标是把 app.py 和 build_index.py 中的硬编码配置抽离到 .env。
-关键文件：
-- `app.py`（第 22-34 行）：API_KEY、API_BASE_URL、LLM_MODEL、EMBED_MODEL、TOP_K、MIN_SCORE 全部硬编码
-- `build_index.py`（第 27-32 行）：API_KEY、API_BASE_URL、EMBED_MODEL 重复硬编码
+目标：在 src/indexer.py 中实现 HierarchicalNodeParser 分层切分：
+- 父节点 chunk_size=1024（用于生成）
+- 子节点 chunk_size=256（用于检索）
+- 替换现有的 MarkdownNodeParser + SentenceSplitter 方案
+- 父子节点分别存入 ChromaDB 的 pm_knowledge_parent 和 pm_knowledge_child 两个 collection
 
-INFRA-001 完成后立即执行 INFRA-002，建立 src/ 模块结构，这是后续所有优化任务的物理基础。
+注意：已知卡点 1（HierarchicalNodeParser 的 ChromaDB 存储方案）已在 Blockers 中记录，请先查阅。
 
 ---
 
@@ -78,25 +79,22 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 
 ### [Next Steps]
 
-**INFRA-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INFRA-002：**
+**INFRA-002 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INDEX-001：**
 
-INFRA-001 完成内容：
-- app.py 和 build_index.py 中所有硬编码配置已迁移到 .env
-- python-dotenv 已加入依赖（pyproject.toml）
-- .env.example 模板已创建，包含所有配置项说明
-- .env 已加入 .gitignore
-- 缺少 .env 时两个文件均抛出明确的 EnvironmentError
+INFRA-002 完成内容：
+- 创建了 src/__init__.py、src/config.py、src/indexer.py、src/engine.py
+- src/config.py：dataclass Settings 单例，从 .env 读取所有配置项（含 SIMILARITY_CUTOFF）
+- src/indexer.py：build_index() 函数，封装完整的索引构建流程
+- src/engine.py：load_query_engine() 函数，封装 LLM/Embedding/ChromaDB/QueryEngine 初始化
+- app.py：精简为 104 行薄入口（原 195 行），只保留 Chainlit 事件处理器
+- build_index.py：精简为 19 行薄入口（原 144 行，减少 87%）
+- 验证命令通过：`from src.config import settings; from src.engine import load_query_engine; print('模块导入成功')`
 
-INFRA-002 任务要点：
-1. 创建 src/ 目录和 src/__init__.py
-2. 创建 src/config.py：用 pydantic-settings 或 dataclass 封装 settings 单例，从 .env 读取
-3. 创建 src/indexer.py：将 build_index.py 的核心逻辑提取为 build_index() 函数
-4. 创建 src/engine.py：将 app.py 的 load_query_engine() 提取到此模块
-5. app.py 和 build_index.py 改为薄入口，只做 import 和调用
+INDEX-001 任务要点：
+1. 修改 src/indexer.py，引入 HierarchicalNodeParser
+2. 父节点 chunk_size=1024，子节点 chunk_size=256
+3. 父子节点分别存入 pm_knowledge_parent 和 pm_knowledge_child 两个 ChromaDB collection
+4. build_index() 支持 dry_run=True 参数，返回 {'parent_nodes': N, 'child_nodes': M} 统计
+5. 注意：已知卡点 1 中有 AutoMergingRetriever 的 ChromaDB 存储方案，请先查阅
 
-验证命令：
-```bash
-uv run python -c "from src.config import settings; from src.engine import load_query_engine; print('模块导入成功')"
-```
-
-**当前 Phase 1 完成标志**：上述验证命令输出"模块导入成功"且无报错
+**当前 Phase 2 开始标志**：INDEX-001 是 Phase 2 的第一个任务，也是 INDEX-002/003 和 RETRIEVAL-002 的前置依赖

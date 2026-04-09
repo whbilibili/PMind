@@ -27,7 +27,7 @@
       "task_id": "INFRA-002",
       "description": "新增 src/ 目录，将核心逻辑拆分为独立模块：src/config.py（配置加载）、src/indexer.py（索引构建逻辑，从 build_index.py 提取）、src/engine.py（查询引擎加载逻辑，从 app.py 提取），app.py 和 build_index.py 保留为薄入口文件",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.config import settings; from src.engine import load_query_engine; print('模块导入成功')\"",
       "metadata": {
         "files_affected": ["src/__init__.py", "src/config.py", "src/indexer.py", "src/engine.py", "app.py", "build_index.py"],
