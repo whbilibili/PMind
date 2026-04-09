@@ -7,6 +7,7 @@ app.py — 薄入口
 - Chainlit 事件处理（on_chat_start / on_message）
 - 应用启动时加载引擎
 - 多轮对话历史管理（GEN-001）：每个 session 独立维护 ChatEngine 实例
+- 流式输出（GEN-002）：逐 token 输出，消除用户等待感
 """
 
 from pathlib import Path
@@ -17,8 +18,8 @@ from src.engine import build_chat_engine
 
 
 # 应用启动时预加载引擎（避免每次对话都重新加载）
-# 注意：build_chat_engine 返回的是工厂函数，每个 session 独立创建 ChatEngine 实例
-# 这里只做一次性的模型加载检查，实际 ChatEngine 在 on_chat_start 中按 session 创建
+# 注意：build_chat_engine 每次调用都会创建新实例，每个 session 独立创建
+# 这里只做一次性的模型加载检查
 print("⏳ 正在加载 RAG 引擎，请稍候...")
 _engine_ready = False
 _engine_error = None
@@ -67,6 +68,7 @@ async def on_chat_start():
 > - 📦 召回数量：TOP_K = `{settings.TOP_K}`
 > - 🎯 相似度阈值：SIMILARITY_CUTOFF = `{settings.SIMILARITY_CUTOFF}`
 > - 💬 对话模式：多轮对话（支持追问，最近 10 轮历史）
+> - ⚡ 输出模式：流式输出（逐 token 显示）
 
 你可以问我任何关于AI时代产品经理的问题，比如：
 - "AI时代哪些PM工作会被替代？"
@@ -81,7 +83,7 @@ async def on_chat_start():
 
 @cl.on_message
 async def on_message(message: cl.Message):
-    """处理用户消息（多轮对话模式，GEN-001）"""
+    """处理用户消息（多轮对话 + 流式输出，GEN-001 + GEN-002）"""
     # 从 session 中取出当前用户的 ChatEngine 实例
     chat_engine = cl.user_session.get("chat_engine")
 
@@ -91,22 +93,24 @@ async def on_message(message: cl.Message):
         ).send()
         return
 
-    # 显示思考中状态
-    thinking_msg = cl.Message(content="⏳ 正在检索知识库并生成回答...")
-    await thinking_msg.send()
+    # 使用 Chainlit stream 模式逐 token 输出（GEN-002 核心）
+    # cl.Message 的 stream 上下文管理器支持逐步追加内容
+    msg = cl.Message(content="")
+    await msg.send()
 
     try:
-        # 使用 chat() 而非 query()，支持多轮对话历史（GEN-001 核心）
-        response = await cl.make_async(chat_engine.chat)(message.content)
+        # astream_chat：异步流式多轮对话（GEN-001 + GEN-002 结合）
+        streaming_response = await chat_engine.astream_chat(message.content)
 
-        # 构建回答内容
-        answer = str(response)
+        # 逐 token 流式输出
+        async for token in streaming_response.async_response_gen():
+            await msg.stream_token(token)
 
-        # 提取来源信息
+        # 流式完成后，追加来源引用信息
         sources = []
-        if hasattr(response, "source_nodes") and response.source_nodes:
+        if hasattr(streaming_response, "source_nodes") and streaming_response.source_nodes:
             seen_files = set()
-            for node in response.source_nodes:
+            for node in streaming_response.source_nodes:
                 fname = node.metadata.get("file_name", "")
                 if fname and fname not in seen_files:
                     seen_files.add(fname)
@@ -114,15 +118,13 @@ async def on_message(message: cl.Message):
                     score = node.score if node.score else 0
                     sources.append(f"📄 {display_name}（相关度：{score:.0%}）")
 
-        # 组合最终回答
-        final_content = answer
         if sources:
-            final_content += "\n\n---\n**📚 参考来源：**\n" + "\n".join(sources)
+            await msg.stream_token("\n\n---\n**📚 参考来源：**\n" + "\n".join(sources))
 
-        # 更新消息内容
-        thinking_msg.content = final_content
-        await thinking_msg.update()
+        # 完成流式输出
+        await msg.update()
 
     except Exception as e:
-        thinking_msg.content = f"❌ 查询出错：{str(e)}\n\n请检查 API 配置是否正确，或网络是否可用。"
-        await thinking_msg.update()
+        # 流式过程中出现异常：已输出的内容保留，末尾追加错误提示（acceptance criteria 要求）
+        await msg.stream_token(f"\n\n❌ 查询出错：{str(e)}\n\n请检查 API 配置是否正确，或网络是否可用。")
+        await msg.update()

@@ -340,7 +340,7 @@
       "task_id": "GEN-002",
       "description": "在 app.py 中开启流式输出：将 streaming=False 改为 streaming=True，使用 Chainlit 的 cl.Message stream 模式逐 token 输出，消除用户等待感",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "手动测试：提问后观察回答是否逐字出现而非一次性显示",
       "metadata": {
         "files_affected": [
