@@ -6,7 +6,7 @@ src/engine.py
     load_query_engine(use_hyde) -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
     load_router_engine() -> RouterQueryEngine  加载并返回基于 doc_type 路由的查询引擎
 
-检索架构（RETRIEVAL-001 + RETRIEVAL-002 + POSTRET-001）：
+检索架构（RETRIEVAL-001 + RETRIEVAL-002 + POSTRET-001 + POSTRET-002）：
     1. 混合检索（子节点层）：
        - VectorIndexRetriever 向量检索，召回 TOP_K*3 个子节点候选
        - BM25Retriever 关键词检索，召回 TOP_K*3 个子节点候选
@@ -18,7 +18,10 @@ src/engine.py
     3. BGE Reranker（精排层）：
        - FlagEmbeddingReranker（BAAI/bge-reranker-base）对父节点重新打分
        - 精选出 TOP_K 个，分数范围 [0,1] 降序排列
-    4. 父节点通过 SimpleDocumentStore 提供（从 ChromaDB parent collection 重建）
+    4. LongContextReorder（重排层，POSTRET-002）：
+       - 将 Reranker 排序后的节点重新排列，缓解 Lost-in-the-Middle 问题
+       - 最高分和最低分节点放到上下文首尾，中等分数节点放中间
+    5. 父节点通过 SimpleDocumentStore 提供（从 ChromaDB parent collection 重建）
 
 ChromaDB collection：
     pm_knowledge_child   — 子节点（chunk_size=256），供检索阶段使用
@@ -35,6 +38,7 @@ from typing import List
 
 import chromadb
 from llama_index.core import VectorStoreIndex, Settings, StorageContext
+from llama_index.core.postprocessor import LongContextReorder
 from llama_index.core.retrievers import AutoMergingRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
 from llama_index.core.query_engine import RetrieverQueryEngine, RouterQueryEngine, TransformQueryEngine
@@ -299,12 +303,20 @@ def load_query_engine(use_hyde: bool = True):
         top_k=settings.TOP_K * 2,  # 宽松截断，实际由 Reranker 控制数量
     )
 
+    # ── 7.5. 构建 LongContextReorder（POSTRET-002）──────────────
+    # 缓解 Lost-in-the-Middle 问题：将 Reranker 精选后的节点重新排列
+    # 最高分和最低分节点放到上下文首尾，中等分数节点放中间
+    # 顺序：_BGEReranker → LongContextReorder → _ChildToParentPromoter
+    long_context_reorder = LongContextReorder()
+    print(f"   🔄 LongContextReorder：已启用（缓解 Lost-in-the-Middle 问题）")
+
     # ── 8. 构建基础查询引擎 ──────────────────────────────────
-    # node_postprocessors 执行顺序：FlagEmbeddingReranker → _ChildToParentPromoter
-    # Reranker 先对父节点打分精选，Promoter 再做兜底（将残留子节点提升为父节点）
+    # node_postprocessors 执行顺序：_BGEReranker → LongContextReorder → _ChildToParentPromoter
+    # Reranker 先对父节点打分精选，LongContextReorder 重排缓解 Lost-in-the-Middle，
+    # Promoter 再做兜底（将残留子节点提升为父节点）
     base_query_engine = RetrieverQueryEngine.from_args(
         retriever=auto_merging_retriever,
-        node_postprocessors=[reranker, parent_promoter],
+        node_postprocessors=[reranker, long_context_reorder, parent_promoter],
         streaming=False,
         response_mode="compact",
     )

@@ -289,7 +289,7 @@
       "task_id": "POSTRET-002",
       "description": "在 src/engine.py 中添加 LongContextReorder 后处理器：将 reranker 排序后的节点重新排列，把最高分和最低分节点放到上下文首尾，中等分数节点放中间，缓解 Lost-in-the-Middle 问题",
       "priority": "3-Low",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from llama_index.core.postprocessor import LongContextReorder; print('LongContextReorder 可用')\"",
       "metadata": {
         "files_affected": [

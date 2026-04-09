@@ -1,23 +1,22 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 5 进行中，POSTRET-001 已完成，下一步 POSTRET-002
+# 当前阶段：Phase 5 完成，Phase 6 进行中，下一步 GEN-001
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：POSTRET-002（LongContextReorder，依赖 POSTRET-001 已完成）**
+**当前首要任务：GEN-001（多轮对话历史，依赖 INFRA-002 已完成）**
 
-目标：在 src/engine.py 中添加 LongContextReorder 后处理器：
-- 将 reranker 排序后的节点重新排列，把最高分和最低分节点放到上下文首尾
-- 中等分数节点放中间，缓解 Lost-in-the-Middle 问题
-- node_postprocessors 顺序：_BGEReranker → LongContextReorder → _ChildToParentPromoter
+目标：在 app.py 中实现多轮对话历史：
+- 使用 cl.user_session 存储 chat_history
+- 将 query_engine 替换为 CondensePlusContextChatEngine
+- 支持追问和上下文连贯对话
+- 对话历史最多保留最近 10 轮
 
 注意：
-- acceptance criteria 要求顺序：SimilarityPostprocessor → FlagEmbeddingReranker → LongContextReorder
-  但当前实现已用 _BGEReranker 替代 FlagEmbeddingReranker，顺序调整为：
-  _BGEReranker → LongContextReorder → _ChildToParentPromoter
-- LongContextReorder 在 llama_index.core.postprocessor 中，无需新增依赖
+- GEN-001 验证为手动测试（无自动化验证命令），需要启动 Chainlit 服务测试
+- GEN-002（流式输出）依赖 GEN-001 完成后的 ChatEngine 架构
 
 ---
 
@@ -34,6 +33,13 @@ CrossEncoder 随 llama-index-embeddings-huggingface 已安装，无额外依赖�
 pyproject.toml 中固定 FlagEmbedding<1.3 避免未来升级破坏。
 验证：query('如何设计AI功能的评估体系') → 分数 ['0.730', '0.516', '0.503', ...] ✅
 
+**决策 14：POSTRET-002 LongContextReorder 插入位置**
+node_postprocessors 顺序：_BGEReranker → LongContextReorder → _ChildToParentPromoter
+- Reranker 先精选 TOP_K 个节点并打分
+- LongContextReorder 对精选后的节点重排（首尾放高/低分，中间放中等分）
+- Promoter 最后做兜底（将残留子节点提升为父节点）
+LongContextReorder 在 llama_index.core.postprocessor 中，无需新增依赖。
+
 ---
 
 ### [Blockers & Solutions]
@@ -49,19 +55,19 @@ pyproject.toml 中固定 FlagEmbedding<1.3 避免未来升级破坏。
 
 ### [Next Steps]
 
-**POSTRET-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 POSTRET-002：**
+**POSTRET-002 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 GEN-001：**
 
-POSTRET-001 完成内容：
-- pyproject.toml：新增 llama-index-postprocessor-flag-embedding-reranker + FlagEmbedding<1.3
-- src/engine.py：candidate_k 从 TOP_K*2 改为 TOP_K*3（18个候选）
-- src/engine.py：新增 _BGEReranker 类（CrossEncoder 实现），插入 node_postprocessors
-- 验证通过：分数 ['0.730', '0.516', '0.503', '0.501', '0.501', '0.500']，降序排列 ✅
+POSTRET-002 完成内容：
+- src/engine.py：导入 LongContextReorder from llama_index.core.postprocessor
+- src/engine.py：在 load_query_engine() 中创建 long_context_reorder = LongContextReorder()
+- src/engine.py：node_postprocessors 顺序更新为 [reranker, long_context_reorder, parent_promoter]
+- 验证通过：LongContextReorder 可用 ✅
 
-POSTRET-002 任务要点：
-1. 从 llama_index.core.postprocessor 导入 LongContextReorder
-2. 在 load_query_engine() 的 node_postprocessors 中，_BGEReranker 之后、_ChildToParentPromoter 之前插入 LongContextReorder
-3. 最终顺序：[reranker(_BGEReranker), LongContextReorder(), parent_promoter(_ChildToParentPromoter)]
-4. 验证：from llama_index.core.postprocessor import LongContextReorder; print('LongContextReorder 可用')
-5. 额外验证：打印重排前后的 node_id 顺序，确认顺序发生变化
+GEN-001 任务要点：
+1. 在 app.py 的 on_chat_start 中初始化 CondensePlusContextChatEngine，存入 cl.user_session
+2. 在 on_message 中从 cl.user_session 取出 chat_engine，调用 chat() 而非 query()
+3. 对话历史最多保留最近 10 轮（通过 memory 参数控制）
+4. 验证：手动测试追问功能（先问'PM转型分几个阶段'，再问'第二个阶段具体怎么做'）
+5. GEN-001 完成后，GEN-002（流式输出）可以直接在 ChatEngine 上开启 streaming=True
 
-**POSTRET-002 依赖 POSTRET-001（已完成），优先级 3-Low**
+**GEN-001 依赖 INFRA-002（已完成），优先级 1-High**
