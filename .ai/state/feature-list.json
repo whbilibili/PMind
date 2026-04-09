@@ -412,7 +412,7 @@
       "task_id": "EVAL-002",
       "description": "新建 eval/run_eval.py：集成 RAGAS 框架，对当前 RAG 系统跑 Faithfulness、Answer Relevance、Context Precision、Context Recall 四项指标，输出 eval/reports/baseline_report.json",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python eval/run_eval.py --output eval/reports/baseline_report.json && python -m json.tool eval/reports/baseline_report.json",
       "metadata": {
         "files_affected": [

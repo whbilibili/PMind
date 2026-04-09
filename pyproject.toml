@@ -18,4 +18,6 @@ dependencies = [
     "llama-index-retrievers-bm25>=0.7.1",
     "llama-index-vector-stores-chroma",
     "python-dotenv>=1.2.2",
+    "ragas",  # EVAL-002：RAGAS 评估框架
+    "datasets",  # ragas 依赖
 ]
