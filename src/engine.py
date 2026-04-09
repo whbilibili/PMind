@@ -4,6 +4,7 @@ src/engine.py
 
 对外接口：
     load_query_engine() -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
+    load_router_engine() -> RouterQueryEngine  加载并返回基于 doc_type 路由的查询引擎
 
 检索架构（RETRIEVAL-001 + RETRIEVAL-002）：
     1. 混合检索（子节点层）：
@@ -33,8 +34,9 @@ import chromadb
 from llama_index.core import VectorStoreIndex, Settings, StorageContext
 from llama_index.core.retrievers import AutoMergingRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
-from llama_index.core.query_engine import RetrieverQueryEngine
+from llama_index.core.query_engine import RetrieverQueryEngine, RouterQueryEngine
 from llama_index.core.schema import BaseNode, TextNode
+from llama_index.core.selectors import LLMSingleSelector, LLMMultiSelector
 from llama_index.core.storage.docstore import SimpleDocumentStore
 from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.llms.openai_like import OpenAILike
@@ -284,6 +286,134 @@ def load_query_engine():
     )
 
     return query_engine
+
+
+def load_router_engine(selector_mode: str = "multi") -> RouterQueryEngine:
+    """
+    加载基于 doc_type 路由的 RouterQueryEngine（RETRIEVAL-003）。
+
+    路由逻辑：
+        - LLM 根据用户问题语义，从 5 个子引擎（trend/career/methodology/skills/interview）
+          中选择最匹配的一个或多个子引擎
+        - selector_mode="multi"：允许同时路由到多个子引擎并合并结果（处理跨主题问题）
+        - selector_mode="single"：只路由到最匹配的单个子引擎（更精准但覆盖面窄）
+        - 路由决策结果记录在 response.metadata['selected_tool'] 中
+
+    Args:
+        selector_mode: "multi"（默认，推荐）或 "single"
+
+    Returns:
+        RouterQueryEngine: 已配置好的路由查询引擎
+
+    Raises:
+        FileNotFoundError: ChromaDB 索引目录不存在时抛出
+    """
+    from src.router_config import build_per_doctype_engines, build_query_engine_tools
+
+    chroma_dir = settings.CHROMA_DIR
+    if not Path(chroma_dir).exists():
+        raise FileNotFoundError(
+            f"索引目录不存在：{chroma_dir}\n"
+            "请先运行：uv run python build_index.py"
+        )
+
+    # ── 1. 初始化模型（与 load_query_engine 相同）────────────────
+    embed_model = OpenAIEmbedding(
+        model=settings.EMBED_MODEL,
+        api_key=settings.API_KEY,
+        api_base=settings.API_BASE_URL,
+        embed_batch_size=32,
+    )
+
+    llm = OpenAILike(
+        model=settings.LLM_MODEL,
+        api_key=settings.API_KEY,
+        api_base=settings.API_BASE_URL,
+        max_tokens=2048,
+        temperature=0.1,
+        system_prompt=settings.SYSTEM_PROMPT,
+        is_chat_model=True,
+        context_window=32768,
+    )
+
+    Settings.embed_model = embed_model
+    Settings.llm = llm
+
+    # ── 2. 加载子节点 ChromaDB collection ───────────────────────
+    chroma_client = chromadb.PersistentClient(path=chroma_dir)
+    child_collection_name = _get_collection_name(chroma_client)
+    print(f"   📦 子节点 collection：{child_collection_name}")
+
+    chroma_collection = chroma_client.get_collection(child_collection_name)
+    vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
+    index = VectorStoreIndex.from_vector_store(vector_store)
+
+    # ── 3. 为每个 doc_type 构建独立子引擎 ───────────────────────
+    print(f"   🗂️  构建 5 个 doc_type 子引擎（trend/career/methodology/skills/interview）...")
+    per_doctype_engines = build_per_doctype_engines(
+        index=index,
+        llm=llm,
+        top_k=settings.TOP_K,
+    )
+    tools = build_query_engine_tools(per_doctype_engines)
+    print(f"   ✅ 子引擎构建完成：{[t.metadata.name for t in tools]}")
+
+    # ── 4. 构建路由选择器 ────────────────────────────────────────
+    # selector_mode="multi"：允许同时路由到多个子引擎（处理跨主题问题，见已知卡点 2）
+    # selector_mode="single"：只路由到最匹配的单个子引擎
+    if selector_mode == "multi":
+        selector = LLMMultiSelector.from_defaults(llm=llm)
+        print(f"   🔀 路由模式：multi（允许跨主题路由）")
+    else:
+        selector = LLMSingleSelector.from_defaults(llm=llm)
+        print(f"   🔀 路由模式：single（精准单引擎路由）")
+
+    # ── 5. 构建 RouterQueryEngine ────────────────────────────────
+    router_engine = RouterQueryEngine(
+        selector=selector,
+        query_engine_tools=tools,
+        llm=llm,
+        verbose=True,
+    )
+
+    return _RouterEngineWithMetadata(router_engine, tools)
+
+
+class _RouterEngineWithMetadata:
+    """
+    RouterQueryEngine 的包装器，在 response.metadata 中注入 selected_tool 字段。
+
+    RouterQueryEngine 原生不在 response.metadata 中记录路由决策，
+    此包装器通过解析 verbose 输出或 source_nodes 的 metadata 来推断路由结果，
+    并注入到 response.metadata['selected_tool'] 中，便于调试。
+    """
+
+    def __init__(self, engine: RouterQueryEngine, tools: list):
+        self._engine = engine
+        self._tool_name_map = {t.metadata.name: t for t in tools}
+
+    def query(self, query_str: str):
+        response = self._engine.query(query_str)
+
+        # 从 source_nodes 的 metadata 推断路由到了哪个 doc_type
+        selected_tools = set()
+        if hasattr(response, "source_nodes") and response.source_nodes:
+            for node_with_score in response.source_nodes:
+                doc_type = node_with_score.node.metadata.get("doc_type", "unknown")
+                if doc_type != "unknown":
+                    selected_tools.add(doc_type)
+
+        # 注入 selected_tool 到 metadata
+        if not hasattr(response, "metadata") or response.metadata is None:
+            response.metadata = {}
+        response.metadata["selected_tool"] = list(selected_tools) if selected_tools else ["unknown"]
+
+        logger.info(f"路由决策结果：{response.metadata['selected_tool']}")
+        return response
+
+    # 代理其他属性访问到底层引擎
+    def __getattr__(self, name):
+        return getattr(self._engine, name)
 
 
 class _ChildToParentPromoter:

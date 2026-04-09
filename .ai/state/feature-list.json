@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "last_updated": "2026-04-08",
   "tasks": [
-
     {
       "task_id": "INFRA-001",
       "description": "将 app.py 和 build_index.py 中的硬编码配置（API_KEY、API_BASE_URL、模型名、TOP_K、MIN_SCORE 等）全部迁移到 .env 文件，通过 python-dotenv 加载，并提供 .env.example 模板",
@@ -11,8 +10,15 @@
       "status": "completed",
       "verification": "python -c \"from dotenv import load_dotenv; import os; load_dotenv(); assert os.getenv('API_KEY'), 'API_KEY missing'\"",
       "metadata": {
-        "files_affected": ["app.py", "build_index.py", ".env.example", "pyproject.toml"],
-        "modules": ["config"],
+        "files_affected": [
+          "app.py",
+          "build_index.py",
+          ".env.example",
+          "pyproject.toml"
+        ],
+        "modules": [
+          "config"
+        ],
         "phase": "1-基础设施重构"
       },
       "acceptance_criteria": [
@@ -22,7 +28,6 @@
         "缺少 .env 时程序启动给出明确的错误提示而非 KeyError"
       ]
     },
-
     {
       "task_id": "INFRA-002",
       "description": "新增 src/ 目录，将核心逻辑拆分为独立模块：src/config.py（配置加载）、src/indexer.py（索引构建逻辑，从 build_index.py 提取）、src/engine.py（查询引擎加载逻辑，从 app.py 提取），app.py 和 build_index.py 保留为薄入口文件",
@@ -30,8 +35,19 @@
       "status": "completed",
       "verification": "uv run python -c \"from src.config import settings; from src.engine import load_query_engine; print('模块导入成功')\"",
       "metadata": {
-        "files_affected": ["src/__init__.py", "src/config.py", "src/indexer.py", "src/engine.py", "app.py", "build_index.py"],
-        "modules": ["config", "indexer", "engine"],
+        "files_affected": [
+          "src/__init__.py",
+          "src/config.py",
+          "src/indexer.py",
+          "src/engine.py",
+          "app.py",
+          "build_index.py"
+        ],
+        "modules": [
+          "config",
+          "indexer",
+          "engine"
+        ],
         "phase": "1-基础设施重构"
       },
       "acceptance_criteria": [
@@ -40,7 +56,6 @@
         "现有功能行为与重构前完全一致"
       ]
     },
-
     {
       "task_id": "INDEX-001",
       "description": "在 src/indexer.py 中实现 HierarchicalNodeParser 分层切分：父节点 chunk_size=1024（用于生成），子节点 chunk_size=256（用于检索），替换现有的 MarkdownNodeParser + SentenceSplitter 二次切分方案",
@@ -48,10 +63,17 @@
       "status": "completed",
       "verification": "uv run python -c \"from src.indexer import build_index; stats = build_index(dry_run=True); assert stats['parent_nodes'] > 0 and stats['child_nodes'] > stats['parent_nodes']\"",
       "metadata": {
-        "files_affected": ["src/indexer.py", "build_index.py"],
-        "modules": ["indexer"],
+        "files_affected": [
+          "src/indexer.py",
+          "build_index.py"
+        ],
+        "modules": [
+          "indexer"
+        ],
         "phase": "2-索引层优化",
-        "depends_on": ["INFRA-002"]
+        "depends_on": [
+          "INFRA-002"
+        ]
       },
       "acceptance_criteria": [
         "构建完成后打印父节点数量和子节点数量，子节点数量 > 父节点数量",
@@ -59,7 +81,6 @@
         "父节点和子节点分别存入 ChromaDB 的不同 collection（pm_knowledge_child 和 pm_knowledge_parent）"
       ]
     },
-
     {
       "task_id": "INDEX-002",
       "description": "在节点 metadata 中注入结构化字段：doc_title（文档标题，从文件名解析）、section（所属一级标题）、doc_type（枚举：trend/career/methodology/skills/interview，从文件名前缀映射）",
@@ -67,10 +88,16 @@
       "status": "completed",
       "verification": "uv run python -c \"import chromadb; c = chromadb.PersistentClient('./data/chroma'); col = c.get_collection('pm_knowledge_child'); r = col.get(limit=1, include=['metadatas']); assert 'doc_type' in r['metadatas'][0]\"",
       "metadata": {
-        "files_affected": ["src/indexer.py"],
-        "modules": ["indexer"],
+        "files_affected": [
+          "src/indexer.py"
+        ],
+        "modules": [
+          "indexer"
+        ],
         "phase": "2-索引层优化",
-        "depends_on": ["INDEX-001"]
+        "depends_on": [
+          "INDEX-001"
+        ]
       },
       "acceptance_criteria": [
         "所有节点的 metadata 包含 doc_title、section、doc_type 三个字段",
@@ -78,7 +105,6 @@
         "section 字段正确提取了节点所属的一级标题（## 级别）"
       ]
     },
-
     {
       "task_id": "INDEX-003",
       "description": "在 src/indexer.py 中实现增量更新机制：使用 LlamaIndex IngestionPipeline + SimpleDocumentStore，通过文件 hash 比对跳过未变更文档，只对新增/修改的文档重新向量化",
@@ -86,10 +112,18 @@
       "status": "completed",
       "verification": "uv run python build_index.py && uv run python build_index.py  # 第二次运行应输出 '0 个文档需要更新'",
       "metadata": {
-        "files_affected": ["src/indexer.py", "build_index.py", "data/docstore.json"],
-        "modules": ["indexer"],
+        "files_affected": [
+          "src/indexer.py",
+          "build_index.py",
+          "data/docstore.json"
+        ],
+        "modules": [
+          "indexer"
+        ],
         "phase": "2-索引层优化",
-        "depends_on": ["INDEX-001"]
+        "depends_on": [
+          "INDEX-001"
+        ]
       },
       "acceptance_criteria": [
         "首次运行全量构建，后续运行只处理变更文档",
@@ -97,7 +131,6 @@
         "删除 docs/ 中某文档后重新运行，对应向量数据被清除"
       ]
     },
-
     {
       "task_id": "RETRIEVAL-001",
       "description": "在 src/engine.py 中实现混合检索：向量检索（VectorIndexRetriever）+ BM25 关键词检索（BM25Retriever）并行，使用 QueryFusionRetriever 以 RRF 算法融合两路结果，替换现有的纯向量检索",
@@ -105,10 +138,18 @@
       "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('RAGAS框架'); assert len(r.source_nodes) > 0\"",
       "metadata": {
-        "files_affected": ["src/engine.py", "pyproject.toml"],
-        "modules": ["engine", "retrieval"],
+        "files_affected": [
+          "src/engine.py",
+          "pyproject.toml"
+        ],
+        "modules": [
+          "engine",
+          "retrieval"
+        ],
         "phase": "3-检索层优化",
-        "depends_on": ["INFRA-002"]
+        "depends_on": [
+          "INFRA-002"
+        ]
       },
       "acceptance_criteria": [
         "pyproject.toml 新增 llama-index-retrievers-bm25 依赖",
@@ -116,7 +157,6 @@
         "对精确关键词查询（如 'RAGAS'、'HyDE'）的召回率相比纯向量检索有提升"
       ]
     },
-
     {
       "task_id": "RETRIEVAL-002",
       "description": "在 src/engine.py 中实现 AutoMergingRetriever：检索时使用子节点（chunk_size=256）精确定位，生成时自动合并为父节点（chunk_size=1024）提供完整上下文",
@@ -124,10 +164,17 @@
       "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('PM转型的三个阶段'); print([n.metadata.get('node_type') for n in r.source_nodes])\"",
       "metadata": {
-        "files_affected": ["src/engine.py"],
-        "modules": ["engine", "retrieval"],
+        "files_affected": [
+          "src/engine.py"
+        ],
+        "modules": [
+          "engine",
+          "retrieval"
+        ],
         "phase": "3-检索层优化",
-        "depends_on": ["INDEX-001"]
+        "depends_on": [
+          "INDEX-001"
+        ]
       },
       "acceptance_criteria": [
         "依赖 INDEX-001 完成（父子节点分层存储）",
@@ -135,18 +182,25 @@
         "source_nodes 的 metadata 中包含 merged_from_children 字段，记录合并了哪些子节点"
       ]
     },
-
     {
       "task_id": "RETRIEVAL-003",
       "description": "在 src/engine.py 中实现 RouterQueryEngine：根据用户问题的语义，自动路由到 5 个文档对应的子引擎（trend/career/methodology/skills/interview），每个子引擎附带自然语言描述供路由器判断",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_router_engine; qe = load_router_engine(); r = qe.query('面试时如何回答RAG和Fine-tuning的选择'); print(r.metadata.get('selected_tool'))\"",
       "metadata": {
-        "files_affected": ["src/engine.py", "src/router_config.py"],
-        "modules": ["engine", "router"],
+        "files_affected": [
+          "src/engine.py",
+          "src/router_config.py"
+        ],
+        "modules": [
+          "engine",
+          "router"
+        ],
         "phase": "3-检索层优化",
-        "depends_on": ["INDEX-002"]
+        "depends_on": [
+          "INDEX-002"
+        ]
       },
       "acceptance_criteria": [
         "新增 src/router_config.py，定义 5 个 QueryEngineTool 及其描述",
@@ -154,7 +208,6 @@
         "路由决策结果记录在 response.metadata['selected_tool'] 中，便于调试"
       ]
     },
-
     {
       "task_id": "QUERY-001",
       "description": "在 src/engine.py 中实现 HyDE（Hypothetical Document Embeddings）查询变换：用 LLM 先生成一个假设性答案，用假设答案的向量替代原始问题向量进行检索，通过 HyDEQueryTransform 实现",
@@ -162,10 +215,17 @@
       "status": "pending",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(use_hyde=True); r = qe.query('请假怎么办'); print(len(r.source_nodes))\"",
       "metadata": {
-        "files_affected": ["src/engine.py"],
-        "modules": ["engine", "query_transform"],
+        "files_affected": [
+          "src/engine.py"
+        ],
+        "modules": [
+          "engine",
+          "query_transform"
+        ],
         "phase": "4-查询优化",
-        "depends_on": ["INFRA-002"]
+        "depends_on": [
+          "INFRA-002"
+        ]
       },
       "acceptance_criteria": [
         "load_query_engine() 新增 use_hyde: bool = True 参数，默认开启",
@@ -173,7 +233,6 @@
         "对短问题（< 10 字）的检索召回率相比基线有可量化提升（通过 eval 集验证）"
       ]
     },
-
     {
       "task_id": "QUERY-002",
       "description": "将 MIN_SCORE 阈值从 0.3 调整为 0.5，并在 src/config.py 中新增 SIMILARITY_CUTOFF 配置项，同时在 app.py 的欢迎消息中增加当前配置参数的展示",
@@ -181,17 +240,25 @@
       "status": "pending",
       "verification": "uv run python -c \"from src.config import settings; assert settings.SIMILARITY_CUTOFF == 0.5\"",
       "metadata": {
-        "files_affected": ["src/config.py", "app.py", ".env.example"],
-        "modules": ["config", "engine"],
+        "files_affected": [
+          "src/config.py",
+          "app.py",
+          ".env.example"
+        ],
+        "modules": [
+          "config",
+          "engine"
+        ],
         "phase": "4-查询优化",
-        "depends_on": ["INFRA-001"]
+        "depends_on": [
+          "INFRA-001"
+        ]
       },
       "acceptance_criteria": [
         "SIMILARITY_CUTOFF 可通过 .env 覆盖，无需修改代码",
         "阈值调整后，无关问题（如'今天天气怎么样'）返回'知识库中未找到相关信息'而非低质量答案"
       ]
     },
-
     {
       "task_id": "POSTRET-001",
       "description": "在 src/engine.py 中集成 BGE Reranker：向量检索先召回 TOP_K*3=18 个候选节点，再用 FlagEmbeddingReranker（BAAI/bge-reranker-base）精选出 TOP_K=6 个，替换现有的纯相似度过滤",
@@ -199,10 +266,18 @@
       "status": "pending",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('如何设计AI功能的评估体系'); print([f'{n.score:.3f}' for n in r.source_nodes])\"",
       "metadata": {
-        "files_affected": ["src/engine.py", "pyproject.toml"],
-        "modules": ["engine", "reranker"],
+        "files_affected": [
+          "src/engine.py",
+          "pyproject.toml"
+        ],
+        "modules": [
+          "engine",
+          "reranker"
+        ],
         "phase": "5-检索后优化",
-        "depends_on": ["RETRIEVAL-001"]
+        "depends_on": [
+          "RETRIEVAL-001"
+        ]
       },
       "acceptance_criteria": [
         "pyproject.toml 新增 llama-index-postprocessor-flag-embedding-reranker 依赖",
@@ -210,7 +285,6 @@
         "最终返回的 source_nodes 按 reranker 分数降序排列，分数范围 [0,1]"
       ]
     },
-
     {
       "task_id": "POSTRET-002",
       "description": "在 src/engine.py 中添加 LongContextReorder 后处理器：将 reranker 排序后的节点重新排列，把最高分和最低分节点放到上下文首尾，中等分数节点放中间，缓解 Lost-in-the-Middle 问题",
@@ -218,10 +292,17 @@
       "status": "pending",
       "verification": "uv run python -c \"from llama_index.core.postprocessor import LongContextReorder; print('LongContextReorder 可用')\"",
       "metadata": {
-        "files_affected": ["src/engine.py"],
-        "modules": ["engine", "postprocessor"],
+        "files_affected": [
+          "src/engine.py"
+        ],
+        "modules": [
+          "engine",
+          "postprocessor"
+        ],
         "phase": "5-检索后优化",
-        "depends_on": ["POSTRET-001"]
+        "depends_on": [
+          "POSTRET-001"
+        ]
       },
       "acceptance_criteria": [
         "依赖 POSTRET-001 完成（需要 reranker 分数）",
@@ -229,7 +310,6 @@
         "重排后的节点顺序与 reranker 原始顺序不同（可通过打印 node_id 验证）"
       ]
     },
-
     {
       "task_id": "GEN-001",
       "description": "在 app.py 中实现多轮对话历史：使用 cl.user_session 存储 chat_history，将 query_engine 替换为 CondensePlusContextChatEngine，支持追问和上下文连贯对话",
@@ -237,10 +317,18 @@
       "status": "pending",
       "verification": "手动测试：先问'PM转型分几个阶段'，再问'第二个阶段具体怎么做'，验证第二个问题能正确理解上下文",
       "metadata": {
-        "files_affected": ["app.py", "src/engine.py"],
-        "modules": ["chat", "engine"],
+        "files_affected": [
+          "app.py",
+          "src/engine.py"
+        ],
+        "modules": [
+          "chat",
+          "engine"
+        ],
         "phase": "6-生成层优化",
-        "depends_on": ["INFRA-002"]
+        "depends_on": [
+          "INFRA-002"
+        ]
       },
       "acceptance_criteria": [
         "用户追问'刚才说的第二点能展开讲讲吗'时，系统能正确理解指代",
@@ -248,7 +336,6 @@
         "对话历史最多保留最近 10 轮，防止 context window 溢出"
       ]
     },
-
     {
       "task_id": "GEN-002",
       "description": "在 app.py 中开启流式输出：将 streaming=False 改为 streaming=True，使用 Chainlit 的 cl.Message stream 模式逐 token 输出，消除用户等待感",
@@ -256,10 +343,17 @@
       "status": "pending",
       "verification": "手动测试：提问后观察回答是否逐字出现而非一次性显示",
       "metadata": {
-        "files_affected": ["app.py", "src/engine.py"],
-        "modules": ["chat"],
+        "files_affected": [
+          "app.py",
+          "src/engine.py"
+        ],
+        "modules": [
+          "chat"
+        ],
         "phase": "6-生成层优化",
-        "depends_on": ["INFRA-002"]
+        "depends_on": [
+          "INFRA-002"
+        ]
       },
       "acceptance_criteria": [
         "回答内容逐 token 流式显示，首 token 延迟 < 2 秒",
@@ -267,7 +361,6 @@
         "流式过程中出现异常时，已输出的内容保留，末尾追加错误提示"
       ]
     },
-
     {
       "task_id": "GEN-003",
       "description": "在 src/engine.py 中实现动态 Prompt 注入：根据 RouterQueryEngine 路由结果，为不同 doc_type 注入差异化的 Prompt 片段（面试类→结构化框架，趋势类→数据引用，方法论类→步骤拆解）",
@@ -275,10 +368,18 @@
       "status": "pending",
       "verification": "uv run python -c \"from src.engine import get_prompt_for_doc_type; p = get_prompt_for_doc_type('interview'); assert '框架' in p\"",
       "metadata": {
-        "files_affected": ["src/engine.py", "src/prompts.py"],
-        "modules": ["engine", "prompts"],
+        "files_affected": [
+          "src/engine.py",
+          "src/prompts.py"
+        ],
+        "modules": [
+          "engine",
+          "prompts"
+        ],
         "phase": "6-生成层优化",
-        "depends_on": ["RETRIEVAL-003"]
+        "depends_on": [
+          "RETRIEVAL-003"
+        ]
       },
       "acceptance_criteria": [
         "依赖 RETRIEVAL-003 完成（需要路由结果）",
@@ -286,7 +387,6 @@
         "面试类问题的回答包含明确的'回答框架'结构，趋势类问题的回答包含数据引用"
       ]
     },
-
     {
       "task_id": "EVAL-001",
       "description": "新建 eval/ 目录，创建 eval/eval_dataset.json：手工编写 25 个问答对（覆盖 5 个 doc_type 各 5 题），格式为 {question, ground_truth_answer, relevant_doc_type, difficulty}",
@@ -294,8 +394,12 @@
       "status": "pending",
       "verification": "python -c \"import json; d = json.load(open('eval/eval_dataset.json')); assert len(d['questions']) == 25\"",
       "metadata": {
-        "files_affected": ["eval/eval_dataset.json"],
-        "modules": ["eval"],
+        "files_affected": [
+          "eval/eval_dataset.json"
+        ],
+        "modules": [
+          "eval"
+        ],
         "phase": "7-评估体系"
       },
       "acceptance_criteria": [
@@ -304,7 +408,6 @@
         "包含至少 5 个'知识库外问题'（预期答案为'知识库中未找到'）"
       ]
     },
-
     {
       "task_id": "EVAL-002",
       "description": "新建 eval/run_eval.py：集成 RAGAS 框架，对当前 RAG 系统跑 Faithfulness、Answer Relevance、Context Precision、Context Recall 四项指标，输出 eval/reports/baseline_report.json",
@@ -312,10 +415,18 @@
       "status": "pending",
       "verification": "uv run python eval/run_eval.py --output eval/reports/baseline_report.json && python -m json.tool eval/reports/baseline_report.json",
       "metadata": {
-        "files_affected": ["eval/run_eval.py", "eval/reports/baseline_report.json", "pyproject.toml"],
-        "modules": ["eval"],
+        "files_affected": [
+          "eval/run_eval.py",
+          "eval/reports/baseline_report.json",
+          "pyproject.toml"
+        ],
+        "modules": [
+          "eval"
+        ],
         "phase": "7-评估体系",
-        "depends_on": ["EVAL-001"]
+        "depends_on": [
+          "EVAL-001"
+        ]
       },
       "acceptance_criteria": [
         "pyproject.toml 新增 ragas 依赖",
@@ -324,7 +435,6 @@
         "baseline 报告作为后续优化的对比基准，提交到 git"
       ]
     },
-
     {
       "task_id": "EVAL-003",
       "description": "在 eval/run_eval.py 中新增 --compare 模式：对比两个 report.json 文件，输出各指标的 delta 值和改进/退步判断，用于每次优化后的效果验证",
@@ -332,10 +442,16 @@
       "status": "pending",
       "verification": "uv run python eval/run_eval.py --compare eval/reports/baseline_report.json eval/reports/latest_report.json",
       "metadata": {
-        "files_affected": ["eval/run_eval.py"],
-        "modules": ["eval"],
+        "files_affected": [
+          "eval/run_eval.py"
+        ],
+        "modules": [
+          "eval"
+        ],
         "phase": "7-评估体系",
-        "depends_on": ["EVAL-002"]
+        "depends_on": [
+          "EVAL-002"
+        ]
       },
       "acceptance_criteria": [
         "依赖 EVAL-002 完成",
@@ -343,6 +459,5 @@
         "delta > 0.05 判定为显著改进，< -0.05 判定为退步"
       ]
     }
-
   ]
 }
