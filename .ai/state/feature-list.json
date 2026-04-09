@@ -64,7 +64,7 @@
       "task_id": "INDEX-002",
       "description": "在节点 metadata 中注入结构化字段：doc_title（文档标题，从文件名解析）、section（所属一级标题）、doc_type（枚举：trend/career/methodology/skills/interview，从文件名前缀映射）",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"import chromadb; c = chromadb.PersistentClient('./data/chroma'); col = c.get_collection('pm_knowledge_child'); r = col.get(limit=1, include=['metadatas']); assert 'doc_type' in r['metadatas'][0]\"",
       "metadata": {
         "files_affected": ["src/indexer.py"],

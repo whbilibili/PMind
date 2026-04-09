@@ -1,19 +1,20 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 2 - 索引层优化（INDEX-001 已完成，INDEX-002 待开始）
+# 当前阶段：Phase 2 - 索引层优化（INDEX-001/002 已完成，INDEX-003 待开始）
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：INDEX-002（元数据注入，依赖 INDEX-001 已完成）**
+**当前首要任务：INDEX-003（增量更新，依赖 INDEX-001 已完成）**
 
-目标：在 src/indexer.py 的 build_index() 中，为所有节点注入结构化 metadata：
-- doc_title：从文件名解析（去掉前缀数字和下划线）
-- section：节点所属的一级标题（## 级别）
-- doc_type：枚举映射（01→trend, 02→career, 03→methodology, 04→skills, 05→interview）
+目标：在 src/indexer.py 中实现增量更新机制：
+- 使用 LlamaIndex IngestionPipeline + SimpleDocumentStore
+- 通过文件 hash 比对跳过未变更文档
+- 只对新增/修改的文档重新向量化
+- 控制台输出明确显示：'X 个文档已更新，Y 个文档跳过（未变更）'
 
-验证方式：build_index() 全量构建后，从 pm_knowledge_child collection 取一条记录，检查 doc_type 字段存在。
+注意：INDEX-003 依赖 INDEX-001（已完成），与 INDEX-002 并列，优先级 2-Medium。
 
 ---
 
@@ -78,22 +79,21 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 
 ### [Next Steps]
 
-**INDEX-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INDEX-002：**
+**INDEX-002 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INDEX-003：**
 
-INDEX-001 完成内容：
-- src/indexer.py 重写：引入 HierarchicalNodeParser(chunk_sizes=[1024, 256])
-- 父节点（19个）写入 pm_knowledge_parent collection，子节点（81个）写入 pm_knowledge_child collection
-- 子节点 metadata 注入 parent_id（指向父节点 node_id）和 node_type='child'
-- 父节点 metadata 注入 node_type='parent'
-- build_index(dry_run=True) 返回 {'parent_nodes': 19, 'child_nodes': 81}
-- src/engine.py 更新：优先从 pm_knowledge_child 加载，兼容旧 pm_knowledge collection
-- 验证命令通过：build_index(dry_run=True) 断言 child_nodes > parent_nodes ✅
+INDEX-002 完成内容：
+- src/indexer.py 新增 _parse_doc_title() / _parse_doc_type() / _extract_section() / _inject_metadata() 四个辅助函数
+- _inject_metadata() 在切分后为所有节点注入 doc_title、doc_type、section 三个字段
+- doc_type 映射：01→trend, 02→career, 03→methodology, 04→skills, 05→interview, 其他→other
+- section 从节点文本中提取第一个 ## 标题，无标题则为空字符串
+- 全量构建已完成，81 个子节点均包含 doc_type 字段 ✅
+- 验证命令通过：pm_knowledge_child 中 doc_type 字段存在 ✅
 
-INDEX-002 任务要点：
-1. 修改 src/indexer.py，在切分后为每个节点注入 doc_title、section、doc_type 三个 metadata 字段
-2. doc_type 映射：文件名前缀 01→trend, 02→career, 03→methodology, 04→skills, 05→interview
-3. section 字段：从节点文本中提取所属的 ## 级别标题
-4. doc_title：从文件名解析（如 '01_AI趋势总览.md' → 'AI趋势总览'）
-5. 注入后重新全量构建索引，验证 pm_knowledge_child 中存在 doc_type 字段
+INDEX-003 任务要点：
+1. 在 src/indexer.py 中实现增量更新：使用 IngestionPipeline + SimpleDocumentStore
+2. 通过文件 hash 跳过未变更文档，只对新增/修改文档重新向量化
+3. docstore 持久化到 data/docstore.json
+4. 控制台输出：'X 个文档已更新，Y 个文档跳过（未变更）'
+5. 验证：连续运行两次 build_index.py，第二次输出 '0 个文档需要更新'
 
-**INDEX-002 是 RETRIEVAL-003（路由引擎）的前置依赖，优先级 2-Medium**
+**INDEX-003 依赖 INDEX-001（已完成），优先级 2-Medium**
