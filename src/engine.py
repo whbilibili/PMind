@@ -6,16 +6,19 @@ src/engine.py
     load_query_engine(use_hyde) -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
     load_router_engine() -> RouterQueryEngine  加载并返回基于 doc_type 路由的查询引擎
 
-检索架构（RETRIEVAL-001 + RETRIEVAL-002）：
+检索架构（RETRIEVAL-001 + RETRIEVAL-002 + POSTRET-001）：
     1. 混合检索（子节点层）：
-       - VectorIndexRetriever 向量检索，召回 TOP_K*2 个子节点候选
-       - BM25Retriever 关键词检索，召回 TOP_K*2 个子节点候选
+       - VectorIndexRetriever 向量检索，召回 TOP_K*3 个子节点候选
+       - BM25Retriever 关键词检索，召回 TOP_K*3 个子节点候选
        - QueryFusionRetriever 以 RRF 算法融合两路结果
     2. AutoMerging（父节点层）：
        - 对融合后的子节点，按 parent_id 分组
-       - 若某父节点下命中子节点比例 > simple_ratio_thresh（默认 0.5），则合并为父节点
+       - 若某父节点下命中子节点比例 > simple_ratio_thresh（默认 0.4），则合并为父节点
        - 最终返回父节点（1024 token 级别），提供完整上下文
-    3. 父节点通过 SimpleDocumentStore 提供（从 ChromaDB parent collection 重建）
+    3. BGE Reranker（精排层）：
+       - FlagEmbeddingReranker（BAAI/bge-reranker-base）对父节点重新打分
+       - 精选出 TOP_K 个，分数范围 [0,1] 降序排列
+    4. 父节点通过 SimpleDocumentStore 提供（从 ChromaDB parent collection 重建）
 
 ChromaDB collection：
     pm_knowledge_child   — 子节点（chunk_size=256），供检索阶段使用
@@ -231,7 +234,8 @@ def load_query_engine(use_hyde: bool = True):
     index = VectorStoreIndex.from_vector_store(vector_store)
 
     # ── 3. 构建混合检索器（子节点层，RETRIEVAL-001）──────────────
-    candidate_k = settings.TOP_K * 2
+    # POSTRET-001：候选数从 TOP_K*2 扩大到 TOP_K*3，为 Reranker 提供更多候选
+    candidate_k = settings.TOP_K * 3
     vector_retriever = index.as_retriever(similarity_top_k=candidate_k)
 
     print(f"   📚 加载子节点文本，构建 BM25 索引...")
@@ -242,7 +246,7 @@ def load_query_engine(use_hyde: bool = True):
         language="zh",
         verbose=False,
     )
-    print(f"   🔍 混合检索器：vector+BM25 各召回 {candidate_k} 个子节点候选")
+    print(f"   🔍 混合检索器：vector+BM25 各召回 {candidate_k} 个子节点候选（TOP_K*3，供 Reranker 精选）")
 
     # RRF 融合（num_queries=1：不生成扩展查询，只融合两路结果）
     fusion_retriever = QueryFusionRetriever(
@@ -276,18 +280,31 @@ def load_query_engine(use_hyde: bool = True):
     )
     print(f"   🔀 AutoMergingRetriever：ratio_thresh=0.4，最终返回 top_k={settings.TOP_K}")
 
-    # ── 6. 构建父节点提升后处理器 ────────────────────────────
+    # ── 6. 构建 BGE Reranker（POSTRET-001）──────────────────────
+    # 流程：AutoMerging 召回父节点 → Reranker 精选 TOP_K 个 → _ChildToParentPromoter 兜底
+    # 使用 sentence-transformers CrossEncoder 加载 BAAI/bge-reranker-base
+    # （FlagEmbedding 库在 Python 3.13 + transformers 5.x 下有兼容问题，见决策 13）
+    reranker = _BGEReranker(
+        model_name="BAAI/bge-reranker-base",
+        top_n=settings.TOP_K,
+    )
+    print(f"   🏆 BGE Reranker：BAAI/bge-reranker-base（CrossEncoder），精选 top_n={settings.TOP_K}")
+
+    # ── 7. 构建父节点提升后处理器 ────────────────────────────
     # 将 AutoMerging 后仍残留的子节点提升为父节点，确保 source_nodes 全为父节点
     # 同时注入 merged_from_children 字段（acceptance criteria 要求）
+    # 注意：Reranker 已截取 TOP_K 个，_ChildToParentPromoter 的 top_k 设为更大值避免二次截断
     parent_promoter = _ChildToParentPromoter(
         parent_docstore=parent_docstore,
-        top_k=settings.TOP_K,
+        top_k=settings.TOP_K * 2,  # 宽松截断，实际由 Reranker 控制数量
     )
 
-    # ── 7. 构建基础查询引擎 ──────────────────────────────────
+    # ── 8. 构建基础查询引擎 ──────────────────────────────────
+    # node_postprocessors 执行顺序：FlagEmbeddingReranker → _ChildToParentPromoter
+    # Reranker 先对父节点打分精选，Promoter 再做兜底（将残留子节点提升为父节点）
     base_query_engine = RetrieverQueryEngine.from_args(
         retriever=auto_merging_retriever,
-        node_postprocessors=[parent_promoter],
+        node_postprocessors=[reranker, parent_promoter],
         streaming=False,
         response_mode="compact",
     )
@@ -440,6 +457,58 @@ class _RouterEngineWithMetadata:
     # 代理其他属性访问到底层引擎
     def __getattr__(self, name):
         return getattr(self._engine, name)
+
+
+class _BGEReranker:
+    """
+    BGE Reranker 后处理器（POSTRET-001）。
+
+    使用 sentence-transformers CrossEncoder 加载 BAAI/bge-reranker-base，
+    对检索到的节点重新打分并精选 top_n 个，分数范围 [0,1] 降序排列。
+
+    选用 CrossEncoder 而非 FlagEmbeddingReranker 的原因（决策 13）：
+    FlagEmbedding 库在 Python 3.13 + transformers 5.x 环境下存在多个兼容性问题：
+    - 1.3.x：依赖已移除的 transformers.utils.import_utils.is_torch_fx_available
+    - 1.2.x：Python 3.13 下 Optional 未导入的 NameError
+    CrossEncoder 随 llama-index-embeddings-huggingface 已安装，无额外依赖。
+
+    模型首次运行自动从 HuggingFace 下载（约 1.1GB），缓存在 ~/.cache/huggingface/。
+    """
+
+    def __init__(self, model_name: str = "BAAI/bge-reranker-base", top_n: int = 6):
+        from sentence_transformers import CrossEncoder
+        self._model = CrossEncoder(model_name)
+        self._top_n = top_n
+        logger.info(f"BGE Reranker 加载完成：{model_name}")
+
+    def postprocess_nodes(self, nodes, query_bundle=None):
+        from llama_index.core.schema import NodeWithScore
+
+        if not nodes:
+            return nodes
+
+        # 提取查询文本
+        query_str = ""
+        if query_bundle is not None:
+            query_str = query_bundle.query_str
+
+        # 构建 (query, passage) 对，用 CrossEncoder 打分
+        pairs = [(query_str, node.node.get_content()) for node in nodes]
+        scores = self._model.predict(pairs)
+
+        # 将 reranker 分数注入节点，并记录 debug 日志
+        scored_nodes = []
+        for node, score in zip(nodes, scores):
+            # CrossEncoder 输出 logit，转换为 sigmoid 概率 [0,1]
+            import math
+            prob = 1.0 / (1.0 + math.exp(-float(score)))
+            new_node = NodeWithScore(node=node.node, score=prob)
+            logger.debug(f"[Reranker] node={node.node.node_id[:8]}... score={prob:.4f}")
+            scored_nodes.append(new_node)
+
+        # 按分数降序排列，截取 top_n
+        scored_nodes.sort(key=lambda x: x.score or 0.0, reverse=True)
+        return scored_nodes[: self._top_n]
 
 
 class _HyDEQueryEngineWrapper:

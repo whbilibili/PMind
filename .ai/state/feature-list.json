@@ -263,7 +263,7 @@
       "task_id": "POSTRET-001",
       "description": "在 src/engine.py 中集成 BGE Reranker：向量检索先召回 TOP_K*3=18 个候选节点，再用 FlagEmbeddingReranker（BAAI/bge-reranker-base）精选出 TOP_K=6 个，替换现有的纯相似度过滤",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('如何设计AI功能的评估体系'); print([f'{n.score:.3f}' for n in r.source_nodes])\"",
       "metadata": {
         "files_affected": [
