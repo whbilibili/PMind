@@ -365,7 +365,7 @@
       "task_id": "GEN-003",
       "description": "在 src/engine.py 中实现动态 Prompt 注入：根据 RouterQueryEngine 路由结果，为不同 doc_type 注入差异化的 Prompt 片段（面试类→结构化框架，趋势类→数据引用，方法论类→步骤拆解）",
       "priority": "3-Low",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.engine import get_prompt_for_doc_type; p = get_prompt_for_doc_type('interview'); assert '框架' in p\"",
       "metadata": {
         "files_affected": [

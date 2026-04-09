@@ -6,6 +6,7 @@ src/engine.py
     load_query_engine(use_hyde) -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
     load_router_engine() -> RouterQueryEngine  加载并返回基于 doc_type 路由的查询引擎
     build_chat_engine(use_hyde) -> CondensePlusContextChatEngine  加载并返回多轮对话引擎（GEN-001）
+    get_prompt_for_doc_type(doc_type) -> str  返回指定 doc_type 的 Prompt 片段（GEN-003，代理到 src.prompts）
 
 检索架构（RETRIEVAL-001 + RETRIEVAL-002 + POSTRET-001 + POSTRET-002）：
     1. 混合检索（子节点层）：
@@ -55,6 +56,7 @@ from llama_index.retrievers.bm25 import BM25Retriever
 from llama_index.vector_stores.chroma import ChromaVectorStore
 
 from src.config import settings
+from src.prompts import get_prompt_for_doc_type  # noqa: F401  GEN-003：对外暴露，供外部直接从 src.engine 导入
 
 logger = logging.getLogger(__name__)
 
