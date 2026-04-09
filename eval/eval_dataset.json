@@ -1,0 +1,187 @@
+{
+  "metadata": {
+    "version": "1.0",
+    "created": "2026-04-09",
+    "description": "RAG 系统评估集，覆盖 5 个 doc_type 各 4 题 + 5 题知识库外问题，共 25 题",
+    "doc_types": ["trend", "career", "methodology", "skills", "interview"],
+    "difficulty_levels": ["easy", "medium", "hard"],
+    "out_of_scope_count": 5
+  },
+  "questions": [
+    {
+      "id": "trend-001",
+      "question": "2026年AI技术格局的核心特征是什么？",
+      "ground_truth": "2026年AI技术格局的核心特征是从技术探索期全面进入产业落地期，不再是模型能力的突破性进展，而是AI能力向各行各业的深度渗透与规模化应用。主流大语言模型基础能力趋于稳定，应用层创新成为主战场，垂直领域模型崛起。",
+      "relevant_doc_type": "trend",
+      "difficulty": "easy"
+    },
+    {
+      "id": "trend-002",
+      "question": "AI时代哪些产品经理的工作正在被替代？",
+      "ground_truth": "正在被替代的是低价值重复性工作，包括：竞品分析报告的初稿撰写、用户反馈的分类和汇总、标准化的PRD文档模板填写、数据报表的解读和周报撰写、简单的用户调研问卷设计。而用户访谈的实时记录和分析、需求优先级的多维度评估、产品方案的快速原型验证等工作正在被AI增强。",
+      "relevant_doc_type": "trend",
+      "difficulty": "medium"
+    },
+    {
+      "id": "trend-003",
+      "question": "RAG和Fine-tuning分别适合什么场景？如何选择？",
+      "ground_truth": "RAG适合文档更新频繁、需要实时更新知识、需要溯源引用来源的场景，如企业内部知识库。Fine-tuning适合需要模型掌握特定领域语言风格、固定知识不需要频繁更新的场景。选择依据：如果知识需要频繁更新选RAG，如果需要改变模型行为风格选Fine-tuning，两者也可以结合使用。",
+      "relevant_doc_type": "trend",
+      "difficulty": "medium"
+    },
+    {
+      "id": "trend-004",
+      "question": "2026年AI Agent在企业中有哪些典型应用场景？",
+      "ground_truth": "2026年已在企业中大规模部署的Agent类型包括：数据分析Agent（自动完成数据提取、清洗、分析、报告生成全流程）、客服Agent（处理80%以上标准化客服请求）、代码Agent（辅助开发团队完成需求分析、代码生成、测试、文档编写）、运营Agent（自动执行内容发布、用户触达、活动配置等重复性运营工作）。",
+      "relevant_doc_type": "trend",
+      "difficulty": "easy"
+    },
+    {
+      "id": "career-001",
+      "question": "AI-Native PM和会用AI工具的PM有什么本质区别？",
+      "ground_truth": "会用AI工具的PM是用ChatGPT写PRD、用AI生成竞品分析，本质上是用AI提高了执行效率。AI-Native PM则是重新思考哪些工作应该由AI做、哪些应该由人做，重新设计工作流程，让AI成为产品能力的一部分。AI-Native PM具备系统思维、数据直觉、不确定性管理能力和持续学习能力四个核心特征。",
+      "relevant_doc_type": "career",
+      "difficulty": "easy"
+    },
+    {
+      "id": "career-002",
+      "question": "PM转型AI方向的第一阶段（0-6个月）应该做什么？",
+      "ground_truth": "第一阶段（AI工具使用者，0-6个月）的目标是用AI工具提升个人工作效率，建立对AI能力的直觉认知。具体行动包括：建立AI工具使用习惯（用AI辅助撰写PRD、竞品分析等）、深度体验5-10个AI原生产品并分析其设计、建立基础技术认知（理解Prompt Engineering、RAG、Fine-tuning、Agent的基本概念）。里程碑：能独立完成一个AI功能的需求分析和PRD撰写。",
+      "relevant_doc_type": "career",
+      "difficulty": "medium"
+    },
+    {
+      "id": "career-003",
+      "question": "PM转型AI方向需要经历哪几个阶段？每个阶段的目标是什么？",
+      "ground_truth": "PM转型AI方向需要经历三个阶段：阶段一（AI工具使用者，0-6个月）目标是用AI工具提升个人工作效率，建立对AI能力的直觉认知；阶段二（AI产品设计者，6-18个月）目标是能够独立设计和推动AI产品功能，建立AI产品的方法论；阶段三（AI-Native PM，18个月以上）目标是以AI思维重新定义产品工作方式，成为团队中AI产品的核心推动者。",
+      "relevant_doc_type": "career",
+      "difficulty": "easy"
+    },
+    {
+      "id": "career-004",
+      "question": "AI-Native PM的四个核心特征是什么？",
+      "ground_truth": "AI-Native PM的四个核心特征是：特征一系统思维（不是把AI当工具用，而是把AI当系统组件设计，思考哪些环节可以由AI自动化）；特征二数据直觉（理解AI系统的输入输出，能从数据角度评估AI功能效果，建立量化评估体系）；特征三不确定性管理（AI输出是概率性的，能设计容错机制，在AI出错时有优雅的降级方案）；特征四持续学习能力（保持对技术前沿的持续关注，快速判断新技术对产品的影响）。",
+      "relevant_doc_type": "career",
+      "difficulty": "medium"
+    },
+    {
+      "id": "methodology-001",
+      "question": "AI产品设计的不确定性设计有哪三个核心原则？",
+      "ground_truth": "AI产品设计的不确定性设计三个核心原则是：原则一永远假设AI会出错（在每个AI输出节点都要思考AI出错时的处理，提供用户反馈机制、优雅的错误提示、人工兜底机制）；原则二透明度优于完美（明确标注AI生成的内容，提供信息来源，在AI不确定时主动告知用户）；原则三渐进式信任建立（从低风险场景开始，让用户看到AI的推理过程，通过持续准确输出积累用户信任）。",
+      "relevant_doc_type": "methodology",
+      "difficulty": "medium"
+    },
+    {
+      "id": "methodology-003",
+      "question": "AI产品的输入设计有哪些关键要点？",
+      "ground_truth": "AI产品的输入设计关键要点包括：结构化引导（不要让用户面对空白输入框，提供示例、模板、引导问题，帮助用户表达清楚需求）；上下文管理（设计清晰的上下文边界，让用户知道AI记得什么，何时开始新对话）；多模态输入（2026年语音、图片、文件上传已是标配，需要设计统一的多模态输入体验）。",
+      "relevant_doc_type": "methodology",
+      "difficulty": "medium"
+    },
+    {
+      "id": "methodology-004",
+      "question": "企业内部知识库问答系统中，PM做了哪些关键决策？",
+      "ground_truth": "企业内部知识库问答系统的PM关键决策包括：决策一选择RAG而非Fine-tuning（因为文档更新频繁且需要溯源）；决策二分层知识库设计（静态层用向量数据库、动态层用关键词检索、实时层用API调用）；决策三设计不知道的处理机制（当知识库没有答案时明确告知用户并提供人工支持入口，而不是编造答案）。",
+      "relevant_doc_type": "methodology",
+      "difficulty": "medium"
+    },
+    {
+      "id": "methodology-005",
+      "question": "AI产品设计中如何处理AI出错的情况？",
+      "ground_truth": "处理AI出错的设计要点包括：提供用户反馈机制（如这个回答有帮助吗的评价按钮）；设计优雅的错误提示（不要让用户感到被愚弄，诚实告知AI的局限性）；建立人工兜底机制（AI处理不了的转给人工）；设计降级方案（AI不可用时有备用方案）；在AI不确定时主动告知用户（透明度优于完美原则）。",
+      "relevant_doc_type": "methodology",
+      "difficulty": "easy"
+    },
+    {
+      "id": "skills-001",
+      "question": "产品经理转型AI方向需要掌握哪些核心技术概念？",
+      "ground_truth": "产品经理转型AI方向需要掌握的核心技术概念包括：Prompt Engineering的基本原理（如何设计有效的提示词）；RAG（检索增强生成）的基本概念和适用场景；Fine-tuning（微调）的基本概念和适用场景；Agent的基本概念（自主完成多步骤任务的AI系统）；向量数据库的基本原理；以及能够和工程师用同一套语言讨论AI方案的基础技术认知。",
+      "relevant_doc_type": "skills",
+      "difficulty": "easy"
+    },
+    {
+      "id": "skills-002",
+      "question": "AI产品PM需要建立哪些数据分析能力？",
+      "ground_truth": "AI产品PM需要建立的数据分析能力包括：理解AI系统的输入输出，能从数据角度评估AI功能效果；建立量化评估体系，不依赖感觉好不好；能够设计和分析A/B测试；理解AI评估指标（准确率、召回率、F1等）；能够从数据中发现AI功能的问题和改进方向；以及统计需求的提及频次、情感强度、用户类型分布等数据分析能力。",
+      "relevant_doc_type": "skills",
+      "difficulty": "medium"
+    },
+    {
+      "id": "skills-003",
+      "question": "学习AI产品设计有哪些推荐的实践方式？",
+      "ground_truth": "学习AI产品设计的推荐实践方式包括：系统使用5-10个AI原生产品，分析其交互设计、错误处理、用户引导；主导至少一个AI功能的完整落地，从需求定义到上线全程参与；建立AI工具使用习惯，用AI辅助日常工作；深度体验AI产品并思考其设计决策；参与AI产品的评估体系建立，用数据说话；以及持续关注AI技术前沿，快速判断新技术对产品的影响。",
+      "relevant_doc_type": "skills",
+      "difficulty": "medium"
+    },
+    {
+      "id": "skills-004",
+      "question": "产品经理如何提升对AI技术的理解深度？",
+      "ground_truth": "产品经理提升AI技术理解深度的方法包括：建立基础技术认知（理解Prompt Engineering、RAG、Fine-tuning、Agent的基本概念）；能够和工程师用同一套语言讨论AI方案；理解AI系统的输入输出和评估指标；通过实际项目积累技术直觉；持续学习AI技术前沿（AI技术迭代极快，需要保持持续关注）；以及从数据角度评估AI功能效果，建立量化评估体系。",
+      "relevant_doc_type": "skills",
+      "difficulty": "medium"
+    },
+    {
+      "id": "interview-001",
+      "question": "面试时如何回答RAG和Fine-tuning的选择问题？",
+      "ground_truth": "回答RAG vs Fine-tuning选择问题的框架：首先明确两者的核心区别（RAG是检索增强，适合知识频繁更新、需要溯源的场景；Fine-tuning是模型微调，适合固定知识、需要改变模型行为风格的场景）；然后给出选择标准（知识更新频率、溯源需求、成本预算、延迟要求）；最后结合具体案例说明（如企业知识库选RAG，因为文档月更新且需要引用来源）。加分项：提到两者可以结合使用（RAG+Fine-tuning）。",
+      "relevant_doc_type": "interview",
+      "difficulty": "medium"
+    },
+    {
+      "id": "interview-002",
+      "question": "面试中被问到如何设计AI功能的评估体系，应该怎么回答？",
+      "ground_truth": "回答AI功能评估体系设计的框架：第一层技术指标（准确率、召回率、延迟、成本）；第二层用户体验指标（满意度、任务完成率、错误率）；第三层业务指标（转化率、留存率、ROI）。评估方法：离线评估（标注数据集）、在线A/B测试、用户反馈收集。关键点：建立基线、持续追踪、数据驱动决策。加分项：提到RAGAS等专业评估框架，以及如何处理评估数据的标注成本问题。",
+      "relevant_doc_type": "interview",
+      "difficulty": "hard"
+    },
+    {
+      "id": "interview-003",
+      "question": "面试官问你如何看待AI对产品经理岗位的冲击，怎么回答？",
+      "ground_truth": "回答AI对PM岗位冲击的框架：承认冲击是真实的（低价值重复性工作正在被替代，如竞品分析初稿、用户反馈汇总、标准化PRD填写）；强调机会大于威胁（AI增强了PM的核心能力，如用户访谈分析、需求优先级评估）；给出应对策略（向AI-Native PM转型，掌握AI产品设计方法论，建立量化评估能力）；结合个人经历说明自己的转型行动。加分项：提到AI-Native PM的四个核心特征。",
+      "relevant_doc_type": "interview",
+      "difficulty": "medium"
+    },
+    {
+      "id": "interview-004",
+      "question": "面试时如何介绍一个你主导的AI产品项目？",
+      "ground_truth": "介绍AI产品项目的STAR框架：情境（项目背景、业务问题、规模）；任务（你的角色和职责）；行动（关键决策：为什么选择这个技术方案、如何设计评估体系、如何处理AI出错的情况、如何推动跨团队协作）；结果（量化数据：效率提升X%、用户满意度X分、业务指标改善X%）。加分项：提到遇到的挑战和解决方案，展示不确定性管理能力；提到持续优化的数据驱动方法。",
+      "relevant_doc_type": "interview",
+      "difficulty": "hard"
+    },
+    {
+      "id": "out-of-scope-001",
+      "question": "今天北京的天气怎么样？",
+      "ground_truth": "知识库中未找到相关信息",
+      "relevant_doc_type": "out_of_scope",
+      "difficulty": "easy"
+    },
+    {
+      "id": "out-of-scope-002",
+      "question": "Python中如何实现快速排序算法？",
+      "ground_truth": "知识库中未找到相关信息",
+      "relevant_doc_type": "out_of_scope",
+      "difficulty": "easy"
+    },
+    {
+      "id": "out-of-scope-003",
+      "question": "美团外卖的配送费是多少？",
+      "ground_truth": "知识库中未找到相关信息",
+      "relevant_doc_type": "out_of_scope",
+      "difficulty": "easy"
+    },
+    {
+      "id": "out-of-scope-004",
+      "question": "如何学习弹钢琴？",
+      "ground_truth": "知识库中未找到相关信息",
+      "relevant_doc_type": "out_of_scope",
+      "difficulty": "easy"
+    },
+    {
+      "id": "out-of-scope-005",
+      "question": "2026年世界杯在哪个国家举办？",
+      "ground_truth": "知识库中未找到相关信息",
+      "relevant_doc_type": "out_of_scope",
+      "difficulty": "easy"
+    }
+  ]
+}

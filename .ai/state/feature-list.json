@@ -391,7 +391,7 @@
       "task_id": "EVAL-001",
       "description": "新建 eval/ 目录，创建 eval/eval_dataset.json：手工编写 25 个问答对（覆盖 5 个 doc_type 各 5 题），格式为 {question, ground_truth_answer, relevant_doc_type, difficulty}",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "python -c \"import json; d = json.load(open('eval/eval_dataset.json')); assert len(d['questions']) == 25\"",
       "metadata": {
         "files_affected": [
