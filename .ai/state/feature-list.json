@@ -45,7 +45,7 @@
       "task_id": "INDEX-001",
       "description": "在 src/indexer.py 中实现 HierarchicalNodeParser 分层切分：父节点 chunk_size=1024（用于生成），子节点 chunk_size=256（用于检索），替换现有的 MarkdownNodeParser + SentenceSplitter 二次切分方案",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.indexer import build_index; stats = build_index(dry_run=True); assert stats['parent_nodes'] > 0 and stats['child_nodes'] > stats['parent_nodes']\"",
       "metadata": {
         "files_affected": ["src/indexer.py", "build_index.py"],

@@ -4,6 +4,10 @@ src/engine.py
 
 对外接口：
     load_query_engine() -> BaseQueryEngine   加载并返回查询引擎
+
+ChromaDB collection 优先级（INDEX-001 之后）：
+    优先使用 pm_knowledge_child（子节点，检索精度更高）
+    兼容旧的 pm_knowledge collection（INFRA-002 遗留）
 """
 
 from pathlib import Path
@@ -16,6 +20,21 @@ from llama_index.llms.openai_like import OpenAILike
 from llama_index.vector_stores.chroma import ChromaVectorStore
 
 from src.config import settings
+
+# INDEX-001 引入的分层索引 collection 名称
+_COLLECTION_CHILD = "pm_knowledge_child"
+
+
+def _get_collection_name(chroma_client: chromadb.PersistentClient) -> str:
+    """
+    自动选择 collection：
+    - 优先使用 pm_knowledge_child（INDEX-001 分层索引）
+    - 降级到 settings.COLLECTION_NAME（旧索引兼容）
+    """
+    existing = {c.name for c in chroma_client.list_collections()}
+    if _COLLECTION_CHILD in existing:
+        return _COLLECTION_CHILD
+    return settings.COLLECTION_NAME
 
 
 def load_query_engine():
@@ -58,9 +77,11 @@ def load_query_engine():
     Settings.embed_model = embed_model
     Settings.llm = llm
 
-    # 加载 ChromaDB
+    # 加载 ChromaDB（优先使用子节点 collection）
     chroma_client = chromadb.PersistentClient(path=chroma_dir)
-    chroma_collection = chroma_client.get_collection(settings.COLLECTION_NAME)
+    collection_name = _get_collection_name(chroma_client)
+    print(f"   📦 使用 collection：{collection_name}")
+    chroma_collection = chroma_client.get_collection(collection_name)
     vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
 
     # 构建索引（从已有向量库加载，不重新向量化）

@@ -1,20 +1,19 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 2 - 索引层优化（INFRA-001/002 已完成，INDEX-001 待开始）
+# 当前阶段：Phase 2 - 索引层优化（INDEX-001 已完成，INDEX-002 待开始）
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：INDEX-001（分层索引，依赖 INFRA-002 已完成）**
+**当前首要任务：INDEX-002（元数据注入，依赖 INDEX-001 已完成）**
 
-目标：在 src/indexer.py 中实现 HierarchicalNodeParser 分层切分：
-- 父节点 chunk_size=1024（用于生成）
-- 子节点 chunk_size=256（用于检索）
-- 替换现有的 MarkdownNodeParser + SentenceSplitter 方案
-- 父子节点分别存入 ChromaDB 的 pm_knowledge_parent 和 pm_knowledge_child 两个 collection
+目标：在 src/indexer.py 的 build_index() 中，为所有节点注入结构化 metadata：
+- doc_title：从文件名解析（去掉前缀数字和下划线）
+- section：节点所属的一级标题（## 级别）
+- doc_type：枚举映射（01→trend, 02→career, 03→methodology, 04→skills, 05→interview）
 
-注意：已知卡点 1（HierarchicalNodeParser 的 ChromaDB 存储方案）已在 Blockers 中记录，请先查阅。
+验证方式：build_index() 全量构建后，从 pm_knowledge_child collection 取一条记录，检查 doc_type 字段存在。
 
 ---
 
@@ -79,22 +78,22 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 
 ### [Next Steps]
 
-**INFRA-002 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INDEX-001：**
+**INDEX-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INDEX-002：**
 
-INFRA-002 完成内容：
-- 创建了 src/__init__.py、src/config.py、src/indexer.py、src/engine.py
-- src/config.py：dataclass Settings 单例，从 .env 读取所有配置项（含 SIMILARITY_CUTOFF）
-- src/indexer.py：build_index() 函数，封装完整的索引构建流程
-- src/engine.py：load_query_engine() 函数，封装 LLM/Embedding/ChromaDB/QueryEngine 初始化
-- app.py：精简为 104 行薄入口（原 195 行），只保留 Chainlit 事件处理器
-- build_index.py：精简为 19 行薄入口（原 144 行，减少 87%）
-- 验证命令通过：`from src.config import settings; from src.engine import load_query_engine; print('模块导入成功')`
+INDEX-001 完成内容：
+- src/indexer.py 重写：引入 HierarchicalNodeParser(chunk_sizes=[1024, 256])
+- 父节点（19个）写入 pm_knowledge_parent collection，子节点（81个）写入 pm_knowledge_child collection
+- 子节点 metadata 注入 parent_id（指向父节点 node_id）和 node_type='child'
+- 父节点 metadata 注入 node_type='parent'
+- build_index(dry_run=True) 返回 {'parent_nodes': 19, 'child_nodes': 81}
+- src/engine.py 更新：优先从 pm_knowledge_child 加载，兼容旧 pm_knowledge collection
+- 验证命令通过：build_index(dry_run=True) 断言 child_nodes > parent_nodes ✅
 
-INDEX-001 任务要点：
-1. 修改 src/indexer.py，引入 HierarchicalNodeParser
-2. 父节点 chunk_size=1024，子节点 chunk_size=256
-3. 父子节点分别存入 pm_knowledge_parent 和 pm_knowledge_child 两个 ChromaDB collection
-4. build_index() 支持 dry_run=True 参数，返回 {'parent_nodes': N, 'child_nodes': M} 统计
-5. 注意：已知卡点 1 中有 AutoMergingRetriever 的 ChromaDB 存储方案，请先查阅
+INDEX-002 任务要点：
+1. 修改 src/indexer.py，在切分后为每个节点注入 doc_title、section、doc_type 三个 metadata 字段
+2. doc_type 映射：文件名前缀 01→trend, 02→career, 03→methodology, 04→skills, 05→interview
+3. section 字段：从节点文本中提取所属的 ## 级别标题
+4. doc_title：从文件名解析（如 '01_AI趋势总览.md' → 'AI趋势总览'）
+5. 注入后重新全量构建索引，验证 pm_knowledge_child 中存在 doc_type 字段
 
-**当前 Phase 2 开始标志**：INDEX-001 是 Phase 2 的第一个任务，也是 INDEX-002/003 和 RETRIEVAL-002 的前置依赖
+**INDEX-002 是 RETRIEVAL-003（路由引擎）的前置依赖，优先级 2-Medium**
