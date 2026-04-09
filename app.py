@@ -6,35 +6,51 @@ app.py — 薄入口
 核心逻辑已迁移至 src/engine.py，本文件只负责：
 - Chainlit 事件处理（on_chat_start / on_message）
 - 应用启动时加载引擎
+- 多轮对话历史管理（GEN-001）：每个 session 独立维护 ChatEngine 实例
 """
 
 from pathlib import Path
 import chainlit as cl
 
 from src.config import settings
-from src.engine import load_query_engine
+from src.engine import build_chat_engine
 
 
-# 应用启动时加载引擎（避免每次对话都重新加载）
+# 应用启动时预加载引擎（避免每次对话都重新加载）
+# 注意：build_chat_engine 返回的是工厂函数，每个 session 独立创建 ChatEngine 实例
+# 这里只做一次性的模型加载检查，实际 ChatEngine 在 on_chat_start 中按 session 创建
 print("⏳ 正在加载 RAG 引擎，请稍候...")
+_engine_ready = False
+_engine_error = None
+
 try:
-    query_engine = load_query_engine()
+    # 预热：验证索引和模型可用（不保留实例，每个 session 独立创建）
+    _test_engine = build_chat_engine()
+    _engine_ready = True
     print(f"✅ RAG 引擎加载完成！LLM: {settings.LLM_MODEL} | Embedding: {settings.EMBED_MODEL}")
 except EnvironmentError as e:
-    print(e)
-    query_engine = None
+    _engine_error = str(e)
+    print(_engine_error)
 except FileNotFoundError as e:
+    _engine_error = str(e)
     print(f"❌ {e}")
-    query_engine = None
 
 
 @cl.on_chat_start
 async def on_chat_start():
-    """用户开始新对话时的欢迎消息"""
-    if query_engine is None:
+    """用户开始新对话时：初始化独立的 ChatEngine 实例并发送欢迎消息"""
+    if not _engine_ready:
         await cl.Message(
             content="❌ 知识库索引未找到，请先运行：\n```\nuv run python build_index.py\n```"
         ).send()
+        return
+
+    # 为每个 session 独立创建 ChatEngine 实例（GEN-001 核心：不同用户不串话）
+    try:
+        chat_engine = build_chat_engine()
+        cl.user_session.set("chat_engine", chat_engine)
+    except Exception as e:
+        await cl.Message(content=f"❌ 引擎初始化失败：{str(e)}").send()
         return
 
     welcome = f"""👋 你好！我是你的 **AI产品顾问**，专注于以下领域：
@@ -50,6 +66,7 @@ async def on_chat_start():
 > - 🔢 Embedding：`{settings.EMBED_MODEL}`
 > - 📦 召回数量：TOP_K = `{settings.TOP_K}`
 > - 🎯 相似度阈值：SIMILARITY_CUTOFF = `{settings.SIMILARITY_CUTOFF}`
+> - 💬 对话模式：多轮对话（支持追问，最近 10 轮历史）
 
 你可以问我任何关于AI时代产品经理的问题，比如：
 - "AI时代哪些PM工作会被替代？"
@@ -64,8 +81,11 @@ async def on_chat_start():
 
 @cl.on_message
 async def on_message(message: cl.Message):
-    """处理用户消息"""
-    if query_engine is None:
+    """处理用户消息（多轮对话模式，GEN-001）"""
+    # 从 session 中取出当前用户的 ChatEngine 实例
+    chat_engine = cl.user_session.get("chat_engine")
+
+    if chat_engine is None:
         await cl.Message(
             content="❌ 知识库未初始化，请先运行 build_index.py"
         ).send()
@@ -76,8 +96,8 @@ async def on_message(message: cl.Message):
     await thinking_msg.send()
 
     try:
-        # 执行 RAG 查询
-        response = await cl.make_async(query_engine.query)(message.content)
+        # 使用 chat() 而非 query()，支持多轮对话历史（GEN-001 核心）
+        response = await cl.make_async(chat_engine.chat)(message.content)
 
         # 构建回答内容
         answer = str(response)

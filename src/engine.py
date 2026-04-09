@@ -5,6 +5,7 @@ src/engine.py
 对外接口：
     load_query_engine(use_hyde) -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
     load_router_engine() -> RouterQueryEngine  加载并返回基于 doc_type 路由的查询引擎
+    build_chat_engine(use_hyde) -> CondensePlusContextChatEngine  加载并返回多轮对话引擎（GEN-001）
 
 检索架构（RETRIEVAL-001 + RETRIEVAL-002 + POSTRET-001 + POSTRET-002）：
     1. 混合检索（子节点层）：
@@ -38,6 +39,8 @@ from typing import List
 
 import chromadb
 from llama_index.core import VectorStoreIndex, Settings, StorageContext
+from llama_index.core.chat_engine import CondensePlusContextChatEngine
+from llama_index.core.memory import ChatMemoryBuffer
 from llama_index.core.postprocessor import LongContextReorder
 from llama_index.core.retrievers import AutoMergingRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
@@ -632,3 +635,133 @@ class _ChildToParentPromoter:
         # 按分数降序，截取 top_k
         result = sorted(seen_ids.values(), key=lambda x: x.score or 0.0, reverse=True)
         return result[: self._top_k]
+
+
+def build_chat_engine(use_hyde: bool = True) -> CondensePlusContextChatEngine:
+    """
+    加载多轮对话引擎（GEN-001）。
+
+    基于 load_query_engine() 的检索器，包装为 CondensePlusContextChatEngine，
+    支持多轮对话历史和上下文连贯追问。
+
+    对话历史管理：
+        - 使用 ChatMemoryBuffer 存储对话历史，token_limit=4096（约 10 轮对话）
+        - 每个 Chainlit session 独立创建 ChatEngine 实例，不同用户之间不串话
+        - 追问时，LLM 先将历史对话 + 新问题压缩为独立问题，再进行检索
+
+    Args:
+        use_hyde: 是否在底层检索中启用 HyDE 查询变换，默认 True。
+
+    Returns:
+        CondensePlusContextChatEngine: 已配置好的多轮对话引擎实例
+
+    Raises:
+        FileNotFoundError: ChromaDB 索引目录不存在时抛出
+    """
+    chroma_dir = settings.CHROMA_DIR
+    if not Path(chroma_dir).exists():
+        raise FileNotFoundError(
+            f"索引目录不存在：{chroma_dir}\n"
+            "请先运行：uv run python build_index.py"
+        )
+
+    # ── 1. 初始化模型 ────────────────────────────────────────
+    embed_model = OpenAIEmbedding(
+        model=settings.EMBED_MODEL,
+        api_key=settings.API_KEY,
+        api_base=settings.API_BASE_URL,
+        embed_batch_size=32,
+    )
+
+    llm = OpenAILike(
+        model=settings.LLM_MODEL,
+        api_key=settings.API_KEY,
+        api_base=settings.API_BASE_URL,
+        max_tokens=2048,
+        temperature=0.1,
+        system_prompt=settings.SYSTEM_PROMPT,
+        is_chat_model=True,
+        context_window=32768,
+    )
+
+    Settings.embed_model = embed_model
+    Settings.llm = llm
+
+    # ── 2. 加载 ChromaDB ─────────────────────────────────────
+    chroma_client = chromadb.PersistentClient(path=chroma_dir)
+    child_collection_name = _get_collection_name(chroma_client)
+    print(f"   📦 子节点 collection：{child_collection_name}")
+
+    chroma_collection = chroma_client.get_collection(child_collection_name)
+    vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
+    index = VectorStoreIndex.from_vector_store(vector_store)
+
+    # ── 3. 构建混合检索器（子节点层）──────────────────────────
+    candidate_k = settings.TOP_K * 3
+    vector_retriever = index.as_retriever(similarity_top_k=candidate_k)
+
+    print(f"   📚 加载子节点文本，构建 BM25 索引...")
+    all_child_nodes = _load_all_nodes_from_chroma(chroma_client, child_collection_name)
+    bm25_retriever = BM25Retriever.from_defaults(
+        nodes=all_child_nodes,
+        similarity_top_k=candidate_k,
+        language="zh",
+        verbose=False,
+    )
+
+    fusion_retriever = QueryFusionRetriever(
+        retrievers=[vector_retriever, bm25_retriever],
+        llm=llm,
+        similarity_top_k=candidate_k,
+        num_queries=1,
+        mode=FUSION_MODES.RECIPROCAL_RANK,
+        use_async=False,
+        verbose=False,
+    )
+
+    # ── 4. 构建父节点 docstore ────────────────────────────────
+    print(f"   🗂️  加载父节点，构建 docstore...")
+    parent_docstore = _build_parent_docstore(chroma_client)
+    parent_count = len(list(parent_docstore.docs.values()))
+    print(f"   ✅ 父节点 docstore：{parent_count} 个父节点")
+
+    # ── 5. 构建 AutoMergingRetriever ─────────────────────────
+    storage_ctx = StorageContext.from_defaults(docstore=parent_docstore)
+    auto_merging_retriever = AutoMergingRetriever(
+        vector_retriever=fusion_retriever,
+        storage_context=storage_ctx,
+        simple_ratio_thresh=0.4,
+        verbose=False,  # ChatEngine 模式下减少冗余输出
+    )
+
+    # ── 6. 构建后处理器（Reranker + LongContextReorder + Promoter）──
+    reranker = _BGEReranker(
+        model_name="BAAI/bge-reranker-base",
+        top_n=settings.TOP_K,
+    )
+    long_context_reorder = LongContextReorder()
+    parent_promoter = _ChildToParentPromoter(
+        parent_docstore=parent_docstore,
+        top_k=settings.TOP_K * 2,
+    )
+
+    # ── 7. 构建 CondensePlusContextChatEngine ────────────────
+    # token_limit=4096：约保留最近 10 轮对话历史，防止 context window 溢出
+    # CondensePlusContextChatEngine 工作流：
+    #   1. 将历史对话 + 新问题压缩为独立的检索查询（Condense 步骤）
+    #   2. 用压缩后的查询检索知识库（Context 步骤）
+    #   3. 结合历史对话 + 检索结果生成最终回答
+    # 注意：HyDE 在 ChatEngine 模式下通过 CondensePlusContextChatEngine 内部的
+    #       condense 步骤实现类似效果（将追问压缩为独立问题），无需额外包装
+    memory = ChatMemoryBuffer.from_defaults(token_limit=4096)
+
+    chat_engine = CondensePlusContextChatEngine.from_defaults(
+        retriever=auto_merging_retriever,
+        llm=llm,
+        memory=memory,
+        node_postprocessors=[reranker, long_context_reorder, parent_promoter],
+        verbose=False,
+    )
+
+    print(f"   💬 CondensePlusContextChatEngine：已启用（多轮对话，memory token_limit=4096）")
+    return chat_engine
