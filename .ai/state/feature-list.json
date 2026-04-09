@@ -439,7 +439,7 @@
       "task_id": "EVAL-003",
       "description": "在 eval/run_eval.py 中新增 --compare 模式：对比两个 report.json 文件，输出各指标的 delta 值和改进/退步判断，用于每次优化后的效果验证",
       "priority": "3-Low",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python eval/run_eval.py --compare eval/reports/baseline_report.json eval/reports/latest_report.json",
       "metadata": {
         "files_affected": [
