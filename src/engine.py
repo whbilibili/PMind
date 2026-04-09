@@ -3,7 +3,7 @@ src/engine.py
 查询引擎加载模块：初始化 LLM、Embedding、ChromaDB，构建并返回 QueryEngine。
 
 对外接口：
-    load_query_engine() -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
+    load_query_engine(use_hyde) -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
     load_router_engine() -> RouterQueryEngine  加载并返回基于 doc_type 路由的查询引擎
 
 检索架构（RETRIEVAL-001 + RETRIEVAL-002）：
@@ -34,7 +34,8 @@ import chromadb
 from llama_index.core import VectorStoreIndex, Settings, StorageContext
 from llama_index.core.retrievers import AutoMergingRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
-from llama_index.core.query_engine import RetrieverQueryEngine, RouterQueryEngine
+from llama_index.core.query_engine import RetrieverQueryEngine, RouterQueryEngine, TransformQueryEngine
+from llama_index.core.indices.query.query_transform.base import HyDEQueryTransform
 from llama_index.core.schema import BaseNode, TextNode
 from llama_index.core.selectors import LLMSingleSelector, LLMMultiSelector
 from llama_index.core.storage.docstore import SimpleDocumentStore
@@ -170,17 +171,23 @@ def _build_parent_docstore(
     return docstore
 
 
-def load_query_engine():
+def load_query_engine(use_hyde: bool = True):
     """
-    加载混合检索 + AutoMerging 查询引擎（RETRIEVAL-001 + RETRIEVAL-002）。
+    加载混合检索 + AutoMerging 查询引擎（RETRIEVAL-001 + RETRIEVAL-002 + QUERY-001）。
 
     检索流程：
-        1. 混合检索（子节点）：VectorIndexRetriever + BM25Retriever → RRF 融合
-        2. AutoMerging：将命中子节点比例高的父节点合并为完整上下文
-        3. 最终 source_nodes 返回父节点（1024 token），metadata 含 merged_from_children
+        1. [可选] HyDE 查询变换：用 LLM 生成假设答案，用假设答案向量替代原始问题向量检索
+        2. 混合检索（子节点）：VectorIndexRetriever + BM25Retriever → RRF 融合
+        3. AutoMerging：将命中子节点比例高的父节点合并为完整上下文
+        4. 最终 source_nodes 返回父节点（1024 token），metadata 含 merged_from_children
+
+    Args:
+        use_hyde: 是否启用 HyDE 查询变换，默认 True。
+                  对短问题（< 10 字）效果显著，对长问题影响较小。
+                  HyDE 生成的假设答案仅记录在 debug 日志中，不展示给用户。
 
     Returns:
-        RetrieverQueryEngine: 已配置好的查询引擎实例
+        RetrieverQueryEngine 或 TransformQueryEngine: 已配置好的查询引擎实例
 
     Raises:
         FileNotFoundError: ChromaDB 索引目录不存在时抛出
@@ -277,15 +284,34 @@ def load_query_engine():
         top_k=settings.TOP_K,
     )
 
-    # ── 7. 构建查询引擎 ──────────────────────────────────────
-    query_engine = RetrieverQueryEngine.from_args(
+    # ── 7. 构建基础查询引擎 ──────────────────────────────────
+    base_query_engine = RetrieverQueryEngine.from_args(
         retriever=auto_merging_retriever,
         node_postprocessors=[parent_promoter],
         streaming=False,
         response_mode="compact",
     )
 
-    return query_engine
+    # ── 8. [可选] HyDE 查询变换包装（QUERY-001）─────────────────
+    if not use_hyde:
+        print(f"   ⚡ HyDE：已禁用（直接使用原始问题向量检索）")
+        return base_query_engine
+
+    # HyDEQueryTransform：用 LLM 生成假设答案，用假设答案的向量替代原始问题向量
+    # include_original=True：同时保留原始问题向量，与假设答案向量融合（提高鲁棒性）
+    hyde_transform = HyDEQueryTransform(
+        llm=llm,
+        include_original=True,
+    )
+
+    # TransformQueryEngine：在查询前先应用 HyDE 变换
+    # 假设答案通过 logger.debug 记录，不展示给用户（acceptance criteria 要求）
+    hyde_query_engine = _HyDEQueryEngineWrapper(
+        base_engine=base_query_engine,
+        hyde_transform=hyde_transform,
+    )
+    print(f"   🧠 HyDE：已启用（LLM 生成假设答案 → 向量检索）")
+    return hyde_query_engine
 
 
 def load_router_engine(selector_mode: str = "multi") -> RouterQueryEngine:
@@ -414,6 +440,47 @@ class _RouterEngineWithMetadata:
     # 代理其他属性访问到底层引擎
     def __getattr__(self, name):
         return getattr(self._engine, name)
+
+
+class _HyDEQueryEngineWrapper:
+    """
+    HyDE 查询引擎包装器（QUERY-001）。
+
+    职责：
+    1. 接收原始用户问题
+    2. 用 HyDEQueryTransform 生成假设答案，并将假设答案记录到 debug 日志
+    3. 用假设答案的向量（而非原始问题向量）驱动底层检索引擎
+    4. 返回底层引擎的完整 response（含 source_nodes、metadata 等）
+
+    注意：假设答案仅记录在 debug 日志中，不展示给用户（acceptance criteria 要求）。
+    """
+
+    def __init__(self, base_engine, hyde_transform: HyDEQueryTransform):
+        self._base_engine = base_engine
+        self._hyde_transform = hyde_transform
+
+    def query(self, query_str: str):
+        from llama_index.core.schema import QueryBundle
+
+        # 1. 构建原始 QueryBundle
+        query_bundle = QueryBundle(query_str=query_str)
+
+        # 2. 应用 HyDE 变换：LLM 生成假设答案，返回新的 QueryBundle
+        #    新 QueryBundle 的 embedding_strs 包含假设答案文本（用于向量化）
+        transformed_bundle = self._hyde_transform(query_bundle)
+
+        # 3. 将假设答案记录到 debug 日志（不展示给用户）
+        if transformed_bundle.embedding_strs:
+            for i, hyp_doc in enumerate(transformed_bundle.embedding_strs):
+                logger.debug(f"[HyDE] 假设答案 #{i+1}：{hyp_doc[:200]}...")
+
+        # 4. 用变换后的 QueryBundle 驱动底层引擎检索
+        response = self._base_engine.query(transformed_bundle)
+        return response
+
+    # 代理其他属性访问到底层引擎
+    def __getattr__(self, name):
+        return getattr(self._base_engine, name)
 
 
 class _ChildToParentPromoter:

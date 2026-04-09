@@ -212,7 +212,7 @@
       "task_id": "QUERY-001",
       "description": "在 src/engine.py 中实现 HyDE（Hypothetical Document Embeddings）查询变换：用 LLM 先生成一个假设性答案，用假设答案的向量替代原始问题向量进行检索，通过 HyDEQueryTransform 实现",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(use_hyde=True); r = qe.query('请假怎么办'); print(len(r.source_nodes))\"",
       "metadata": {
         "files_affected": [

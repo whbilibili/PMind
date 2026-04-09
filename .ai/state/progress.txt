@@ -1,19 +1,20 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 3 完成，下一步 Phase 4 - 查询优化（QUERY-001 或 QUERY-002）
+# 当前阶段：Phase 4 进行中，QUERY-001 已完成，下一步 QUERY-002
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：QUERY-001（HyDE 查询变换，依赖 INFRA-002 已完成）**
+**当前首要任务：QUERY-002（SIMILARITY_CUTOFF 阈值调整，依赖 INFRA-001 已完成）**
 
-目标：在 src/engine.py 中实现 HyDE（Hypothetical Document Embeddings）查询变换：
-- load_query_engine() 新增 use_hyde: bool = True 参数，默认开启
-- 用 LLM 先生成一个假设性答案，用假设答案的向量替代原始问题向量进行检索
-- HyDE 生成的假设答案记录在 debug 日志中（不展示给用户）
+目标：
+- 将 MIN_SCORE 阈值从 0.3 调整为 0.5
+- 在 src/config.py 中新增 SIMILARITY_CUTOFF 配置项（已存在，需确认默认值）
+- 在 app.py 的欢迎消息中增加当前配置参数的展示
+- .env.example 补充 SIMILARITY_CUTOFF 说明
 
-注意：QUERY-001 和 QUERY-002 均依赖 INFRA-002（已完成），可并行，但按优先级先做 QUERY-001。
+注意：src/config.py 中 SIMILARITY_CUTOFF 已存在（INFRA-001 时创建），但默认值可能仍是 0.3，需改为 0.5。
 
 ---
 
@@ -60,6 +61,14 @@ _RouterEngineWithMetadata 包装器通过解析 source_nodes 的 doc_type 推断
 注入到 response.metadata['selected_tool'] 中，便于调试。
 验证：query('面试时如何回答RAG和Fine-tuning的选择') → ['interview', 'methodology'] ✅
 
+**决策 11：QUERY-001 HyDE 实现方案**
+使用 _HyDEQueryEngineWrapper 包装 RetrieverQueryEngine，在 query() 中先调用 HyDEQueryTransform
+生成假设答案，再用变换后的 QueryBundle 驱动底层检索。
+include_original=True：同时保留原始问题向量，提高鲁棒性。
+假设答案通过 logger.debug 记录，不展示给用户。
+验证：load_query_engine(use_hyde=True).query('请假怎么办') → 5 个 source_nodes ✅
+load_query_engine(use_hyde=False).query('请假怎么办') → 6 个 source_nodes ✅（降级路径正常）
+
 ---
 
 ### [Blockers & Solutions]
@@ -78,23 +87,28 @@ _RouterEngineWithMetadata 包装器通过解析 source_nodes 的 doc_type 推断
 **已知卡点 4：RAGAS 评估需要 OpenAI API**
 解决方案：RAGAS 支持自定义 LLM，配置 ragas.llms.LangchainLLMWrapper 指向内网 API。
 
+**已知卡点 5：HyDE 验证时遇到 API 限流（429）**
+原因：上一个 Session（RETRIEVAL-003）刚刚消耗了大量 API 配额。
+解决方案：等待 65 秒后重试，验证通过。非代码问题，无需修改。
+
 ---
 
 ### [Next Steps]
 
-**RETRIEVAL-003 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 QUERY-001：**
+**QUERY-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 QUERY-002：**
 
-RETRIEVAL-003 完成内容：
-- 新增 src/router_config.py：定义 5 个 QueryEngineTool（trend/career/methodology/skills/interview）
-- src/engine.py 新增 load_router_engine() 函数
-- _RouterEngineWithMetadata 包装器：注入 response.metadata['selected_tool']
-- LLMMultiSelector：multi 模式允许跨主题路由
-- 验证通过：query('面试时如何回答RAG和Fine-tuning的选择') → ['interview', 'methodology'] ✅
+QUERY-001 完成内容：
+- load_query_engine() 新增 use_hyde: bool = True 参数，默认开启
+- _HyDEQueryEngineWrapper：包装底层引擎，在 query() 中先应用 HyDEQueryTransform
+- include_original=True：同时保留原始问题向量，提高鲁棒性
+- 假设答案通过 logger.debug 记录，不展示给用户
+- 验证通过：use_hyde=True → 5 nodes，use_hyde=False → 6 nodes ✅
 
-QUERY-001 任务要点：
-1. load_query_engine() 新增 use_hyde: bool = True 参数
-2. 使用 HyDEQueryTransform 包装查询，用 LLM 生成假设答案
-3. 假设答案记录在 debug 日志中（不展示给用户）
-4. 验证：load_query_engine(use_hyde=True).query('请假怎么办') 返回 source_nodes
+QUERY-002 任务要点：
+1. 确认 src/config.py 中 SIMILARITY_CUTOFF 默认值，改为 0.5
+2. 在 src/engine.py 中将 SimilarityPostprocessor 的 cutoff 改用 settings.SIMILARITY_CUTOFF
+3. 在 app.py 欢迎消息中展示当前配置参数（TOP_K、SIMILARITY_CUTOFF、LLM_MODEL 等）
+4. .env.example 补充 SIMILARITY_CUTOFF=0.5 及注释说明
+5. 验证：from src.config import settings; assert settings.SIMILARITY_CUTOFF == 0.5
 
-**QUERY-001 依赖 INFRA-002（已完成），优先级 2-Medium**
+**QUERY-002 依赖 INFRA-001（已完成），优先级 2-Medium**
