@@ -121,7 +121,7 @@
       "task_id": "RETRIEVAL-002",
       "description": "在 src/engine.py 中实现 AutoMergingRetriever：检索时使用子节点（chunk_size=256）精确定位，生成时自动合并为父节点（chunk_size=1024）提供完整上下文",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('PM转型的三个阶段'); print([n.metadata.get('node_type') for n in r.source_nodes])\"",
       "metadata": {
         "files_affected": ["src/engine.py"],

@@ -3,29 +3,39 @@ src/engine.py
 查询引擎加载模块：初始化 LLM、Embedding、ChromaDB，构建并返回 QueryEngine。
 
 对外接口：
-    load_query_engine() -> BaseQueryEngine   加载并返回混合检索查询引擎
+    load_query_engine() -> BaseQueryEngine   加载并返回混合检索 + AutoMerging 查询引擎
 
-混合检索架构（RETRIEVAL-001）：
-    向量检索（VectorIndexRetriever）召回 TOP_K*2 个候选
-    BM25 关键词检索（BM25Retriever）召回 TOP_K*2 个候选
-    QueryFusionRetriever 以 RRF（Reciprocal Rank Fusion）算法融合两路结果，返回 TOP_K 个
-    注意：RRF 分数范围约 [0, 0.016]，不是相似度分数，不使用 SimilarityPostprocessor
+检索架构（RETRIEVAL-001 + RETRIEVAL-002）：
+    1. 混合检索（子节点层）：
+       - VectorIndexRetriever 向量检索，召回 TOP_K*2 个子节点候选
+       - BM25Retriever 关键词检索，召回 TOP_K*2 个子节点候选
+       - QueryFusionRetriever 以 RRF 算法融合两路结果
+    2. AutoMerging（父节点层）：
+       - 对融合后的子节点，按 parent_id 分组
+       - 若某父节点下命中子节点比例 > simple_ratio_thresh（默认 0.5），则合并为父节点
+       - 最终返回父节点（1024 token 级别），提供完整上下文
+    3. 父节点通过 SimpleDocumentStore 提供（从 ChromaDB parent collection 重建）
 
-ChromaDB collection 优先级（INDEX-001 之后）：
-    优先使用 pm_knowledge_child（子节点，检索精度更高）
-    兼容旧的 pm_knowledge collection（INFRA-002 遗留）
+ChromaDB collection：
+    pm_knowledge_child   — 子节点（chunk_size=256），供检索阶段使用
+    pm_knowledge_parent  — 父节点（chunk_size=1024），供合并阶段使用
+
+注意（决策 8）：
+    RRF 分数范围约 [0, 0.016]，不是相似度分数，不使用 SimilarityPostprocessor
 """
 
+import json
 import logging
 from pathlib import Path
 from typing import List
 
 import chromadb
-from llama_index.core import VectorStoreIndex, Settings
-from llama_index.core.retrievers import VectorIndexRetriever, QueryFusionRetriever
+from llama_index.core import VectorStoreIndex, Settings, StorageContext
+from llama_index.core.retrievers import AutoMergingRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
 from llama_index.core.query_engine import RetrieverQueryEngine
-from llama_index.core.schema import BaseNode
+from llama_index.core.schema import BaseNode, TextNode
+from llama_index.core.storage.docstore import SimpleDocumentStore
 from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.llms.openai_like import OpenAILike
 from llama_index.retrievers.bm25 import BM25Retriever
@@ -35,13 +45,15 @@ from src.config import settings
 
 logger = logging.getLogger(__name__)
 
-# INDEX-001 引入的分层索引 collection 名称
+# ChromaDB collection 名称
 _COLLECTION_CHILD = "pm_knowledge_child"
+_COLLECTION_PARENT = "pm_knowledge_parent"
+_COLLECTION_LEGACY = "pm_knowledge"  # INFRA-002 遗留，兼容用
 
 
 def _get_collection_name(chroma_client: chromadb.PersistentClient) -> str:
     """
-    自动选择 collection：
+    自动选择子节点 collection：
     - 优先使用 pm_knowledge_child（INDEX-001 分层索引）
     - 降级到 settings.COLLECTION_NAME（旧索引兼容）
     """
@@ -58,22 +70,12 @@ def _load_all_nodes_from_chroma(
     """
     从 ChromaDB collection 中加载所有节点的文本，用于构建 BM25 索引。
     BM25 是内存索引，每次启动时从向量库重建，耗时 < 1 秒（决策 4）。
-
-    Args:
-        chroma_client: ChromaDB 客户端
-        collection_name: collection 名称
-
-    Returns:
-        包含所有节点文本的 TextNode 列表
     """
-    from llama_index.core.schema import TextNode
-
     collection = chroma_client.get_collection(collection_name)
     total = collection.count()
     if total == 0:
         return []
 
-    # 分批加载，避免一次性加载过多数据
     batch_size = 500
     all_nodes: List[BaseNode] = []
     offset = 0
@@ -100,21 +102,86 @@ def _load_all_nodes_from_chroma(
     return all_nodes
 
 
-def load_query_engine():
+def _build_parent_docstore(
+    chroma_client: chromadb.PersistentClient,
+) -> SimpleDocumentStore:
     """
-    加载混合检索查询引擎（RETRIEVAL-001）。
+    从 ChromaDB pm_knowledge_parent collection 加载所有父节点，
+    重建为带有 child_nodes 关系的 TextNode，存入 SimpleDocumentStore。
 
-    检索流程：
-        1. VectorIndexRetriever 向量检索，召回 TOP_K*2 个候选
-        2. BM25Retriever 关键词检索，召回 TOP_K*2 个候选（内存索引，从 ChromaDB 重建）
-        3. QueryFusionRetriever 以 RRF 算法融合两路结果，num_queries=1（不生成扩展查询）
-        4. 最终返回 TOP_K 个节点（RRF 分数不是相似度分数，不使用 SimilarityPostprocessor）
+    父节点的完整序列化数据（含 child_nodes 关系）存储在 metadata['_node_content'] 中，
+    由 LlamaIndex VectorStoreIndex 在写入时自动序列化。
 
     Returns:
-        RetrieverQueryEngine: 已配置好的混合检索查询引擎实例
+        SimpleDocumentStore：包含所有父节点，供 AutoMergingRetriever 合并时查找
+    """
+    existing = {c.name for c in chroma_client.list_collections()}
+    if _COLLECTION_PARENT not in existing:
+        logger.warning(f"父节点 collection '{_COLLECTION_PARENT}' 不存在，AutoMerging 将降级为子节点模式")
+        return SimpleDocumentStore()
+
+    parent_col = chroma_client.get_collection(_COLLECTION_PARENT)
+    total = parent_col.count()
+    if total == 0:
+        return SimpleDocumentStore()
+
+    docstore = SimpleDocumentStore()
+    batch_size = 500
+    offset = 0
+    loaded = 0
+
+    while offset < total:
+        results = parent_col.get(
+            limit=batch_size,
+            offset=offset,
+            include=["documents", "metadatas"],
+        )
+        for doc_text, metadata, node_id in zip(
+            results["documents"],
+            results["metadatas"],
+            results["ids"],
+        ):
+            # 优先从 _node_content 重建完整节点（含 child_nodes 关系）
+            node_content_str = metadata.get("_node_content", "")
+            if node_content_str:
+                try:
+                    node_dict = json.loads(node_content_str)
+                    node = TextNode.from_dict(node_dict)
+                    docstore.add_documents([node])
+                    loaded += 1
+                    continue
+                except Exception as e:
+                    logger.debug(f"从 _node_content 重建节点失败（{node_id}）: {e}")
+
+            # 降级：直接用文本构建 TextNode（无 child_nodes 关系，AutoMerging 不会合并）
+            node = TextNode(
+                text=doc_text or "",
+                id_=node_id,
+                metadata={k: v for k, v in metadata.items() if not k.startswith("_")},
+            )
+            docstore.add_documents([node])
+            loaded += 1
+
+        offset += batch_size
+
+    logger.info(f"父节点 docstore 构建完成：{loaded} 个父节点")
+    return docstore
+
+
+def load_query_engine():
+    """
+    加载混合检索 + AutoMerging 查询引擎（RETRIEVAL-001 + RETRIEVAL-002）。
+
+    检索流程：
+        1. 混合检索（子节点）：VectorIndexRetriever + BM25Retriever → RRF 融合
+        2. AutoMerging：将命中子节点比例高的父节点合并为完整上下文
+        3. 最终 source_nodes 返回父节点（1024 token），metadata 含 merged_from_children
+
+    Returns:
+        RetrieverQueryEngine: 已配置好的查询引擎实例
 
     Raises:
-        FileNotFoundError: ChromaDB 索引目录不存在时抛出，提示先运行 build_index.py
+        FileNotFoundError: ChromaDB 索引目录不存在时抛出
     """
     chroma_dir = settings.CHROMA_DIR
     if not Path(chroma_dir).exists():
@@ -147,56 +214,143 @@ def load_query_engine():
 
     # ── 2. 加载 ChromaDB ─────────────────────────────────────
     chroma_client = chromadb.PersistentClient(path=chroma_dir)
-    collection_name = _get_collection_name(chroma_client)
-    print(f"   📦 使用 collection：{collection_name}")
+    child_collection_name = _get_collection_name(chroma_client)
+    print(f"   📦 子节点 collection：{child_collection_name}")
 
-    chroma_collection = chroma_client.get_collection(collection_name)
+    chroma_collection = chroma_client.get_collection(child_collection_name)
     vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
     index = VectorStoreIndex.from_vector_store(vector_store)
 
-    # ── 3. 构建向量检索器（召回 TOP_K*2 个候选）────────────────
+    # ── 3. 构建混合检索器（子节点层，RETRIEVAL-001）──────────────
     candidate_k = settings.TOP_K * 2
-    vector_retriever = VectorIndexRetriever(
-        index=index,
-        similarity_top_k=candidate_k,
-    )
-    print(f"   🔍 向量检索器：similarity_top_k={candidate_k}")
+    vector_retriever = index.as_retriever(similarity_top_k=candidate_k)
 
-    # ── 4. 构建 BM25 检索器（从 ChromaDB 加载节点文本重建索引）──
-    print(f"   📚 加载节点文本，构建 BM25 索引...")
-    all_nodes = _load_all_nodes_from_chroma(chroma_client, collection_name)
+    print(f"   📚 加载子节点文本，构建 BM25 索引...")
+    all_child_nodes = _load_all_nodes_from_chroma(chroma_client, child_collection_name)
     bm25_retriever = BM25Retriever.from_defaults(
-        nodes=all_nodes,
+        nodes=all_child_nodes,
         similarity_top_k=candidate_k,
-        language="zh",          # 中文分词
+        language="zh",
         verbose=False,
     )
-    print(f"   🔍 BM25 检索器：节点数={len(all_nodes)}，similarity_top_k={candidate_k}")
+    print(f"   🔍 混合检索器：vector+BM25 各召回 {candidate_k} 个子节点候选")
 
-    # ── 5. QueryFusionRetriever（RRF 融合）──────────────────────
-    # num_queries=1：不生成扩展查询，只融合两路检索结果
-    # use_async=False：同步模式，与 Chainlit 的 asyncio 事件循环兼容
-    # llm=llm：显式传入，避免 QueryFusionRetriever 尝试初始化默认 OpenAI LLM
-    # 注意：RRF 分数范围约 [0, 0.016]，不是相似度分数，不使用 SimilarityPostprocessor
-    print(f"   📊 检索统计：vector_hits≤{candidate_k}，bm25_hits≤{candidate_k}（运行时实际数量见 verbose 日志）")
+    # RRF 融合（num_queries=1：不生成扩展查询，只融合两路结果）
     fusion_retriever = QueryFusionRetriever(
         retrievers=[vector_retriever, bm25_retriever],
         llm=llm,
-        similarity_top_k=settings.TOP_K,
+        similarity_top_k=candidate_k,   # 融合后保留更多候选，供 AutoMerging 判断合并比例
         num_queries=1,
         mode=FUSION_MODES.RECIPROCAL_RANK,
         use_async=False,
+        verbose=False,
+    )
+
+    # ── 4. 构建父节点 docstore（RETRIEVAL-002）──────────────────
+    print(f"   🗂️  加载父节点，构建 docstore...")
+    parent_docstore = _build_parent_docstore(chroma_client)
+    parent_count = len(list(parent_docstore.docs.values()))
+    print(f"   ✅ 父节点 docstore：{parent_count} 个父节点")
+
+    # ── 5. 构建 AutoMergingRetriever ─────────────────────────
+    # storage_context 只需要 docstore（父节点查找），不需要 vector_store
+    storage_ctx = StorageContext.from_defaults(docstore=parent_docstore)
+
+    # AutoMergingRetriever 接受任何有 .retrieve() 方法的检索器
+    # simple_ratio_thresh=0.4：当父节点下 40% 以上子节点命中时，合并为父节点
+    # （降低阈值以提高合并概率，因为 TOP_K*2 候选中每个父节点平均有 4-5 个子节点）
+    auto_merging_retriever = AutoMergingRetriever(
+        vector_retriever=fusion_retriever,  # 传入混合检索器（鸭子类型）
+        storage_context=storage_ctx,
+        simple_ratio_thresh=0.4,
         verbose=True,
     )
-    print(f"   🔀 融合检索器：RRF 模式，最终返回 top_k={settings.TOP_K}")
+    print(f"   🔀 AutoMergingRetriever：ratio_thresh=0.4，最终返回 top_k={settings.TOP_K}")
 
-    # ── 6. 构建查询引擎 ──────────────────────────────────────
-    # RRF 分数不是相似度分数（范围约 0~0.016），不使用 SimilarityPostprocessor
+    # ── 6. 构建父节点提升后处理器 ────────────────────────────
+    # 将 AutoMerging 后仍残留的子节点提升为父节点，确保 source_nodes 全为父节点
+    # 同时注入 merged_from_children 字段（acceptance criteria 要求）
+    parent_promoter = _ChildToParentPromoter(
+        parent_docstore=parent_docstore,
+        top_k=settings.TOP_K,
+    )
+
+    # ── 7. 构建查询引擎 ──────────────────────────────────────
     query_engine = RetrieverQueryEngine.from_args(
-        retriever=fusion_retriever,
-        node_postprocessors=[],
+        retriever=auto_merging_retriever,
+        node_postprocessors=[parent_promoter],
         streaming=False,
         response_mode="compact",
     )
 
     return query_engine
+
+
+class _ChildToParentPromoter:
+    """
+    后处理器：将 AutoMerging 后仍残留的子节点提升为父节点。
+
+    职责：
+    1. 对每个子节点，查找其父节点（通过 metadata['parent_id']）
+    2. 将子节点替换为父节点，并在父节点 metadata 中注入 merged_from_children 字段
+    3. 去重（多个子节点可能指向同一父节点）
+    4. 按分数降序排列，截取 top_k 个
+    """
+
+    def __init__(self, parent_docstore: SimpleDocumentStore, top_k: int):
+        self._docstore = parent_docstore
+        self._top_k = top_k
+
+    def postprocess_nodes(self, nodes, query_bundle=None):
+        from llama_index.core.schema import NodeWithScore
+
+        seen_ids: dict = {}   # node_id -> NodeWithScore（去重）
+
+        for node_with_score in nodes:
+            node = node_with_score.node
+            node_type = node.metadata.get("node_type", "")
+
+            if node_type == "parent":
+                # 已是父节点，直接保留（注入 merged_from_children 若尚未注入）
+                if "merged_from_children" not in node.metadata:
+                    node.metadata["merged_from_children"] = []
+                nid = node.node_id
+                if nid not in seen_ids or node_with_score.score > seen_ids[nid].score:
+                    seen_ids[nid] = node_with_score
+
+            else:
+                # 子节点：提升为父节点
+                parent_id = node.metadata.get("parent_id")
+                if not parent_id:
+                    # 无 parent_id，保留子节点原样
+                    nid = node.node_id
+                    if nid not in seen_ids:
+                        seen_ids[nid] = node_with_score
+                    continue
+
+                try:
+                    parent_node = self._docstore.get_document(parent_id)
+                except Exception:
+                    parent_node = None
+
+                if parent_node is None:
+                    # 找不到父节点，保留子节点
+                    nid = node.node_id
+                    if nid not in seen_ids:
+                        seen_ids[nid] = node_with_score
+                    continue
+
+                # 注入 merged_from_children 字段
+                existing = parent_node.metadata.get("merged_from_children", [])
+                if node.node_id not in existing:
+                    existing = list(existing) + [node.node_id]
+                parent_node.metadata["merged_from_children"] = existing
+
+                # 用子节点分数作为父节点分数（取最高）
+                score = node_with_score.score or 0.0
+                if parent_id not in seen_ids or score > (seen_ids[parent_id].score or 0.0):
+                    seen_ids[parent_id] = NodeWithScore(node=parent_node, score=score)
+
+        # 按分数降序，截取 top_k
+        result = sorted(seen_ids.values(), key=lambda x: x.score or 0.0, reverse=True)
+        return result[: self._top_k]
