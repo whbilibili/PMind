@@ -102,7 +102,7 @@
       "task_id": "RETRIEVAL-001",
       "description": "在 src/engine.py 中实现混合检索：向量检索（VectorIndexRetriever）+ BM25 关键词检索（BM25Retriever）并行，使用 QueryFusionRetriever 以 RRF 算法融合两路结果，替换现有的纯向量检索",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('RAGAS框架'); assert len(r.source_nodes) > 0\"",
       "metadata": {
         "files_affected": ["src/engine.py", "pyproject.toml"],

@@ -1,20 +1,20 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 3 - 检索层优化（INDEX-003 已完成，下一步 RETRIEVAL-001）
+# 当前阶段：Phase 3 - 检索层优化（RETRIEVAL-001 已完成，下一步 RETRIEVAL-002）
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：RETRIEVAL-001（混合检索，依赖 INFRA-002 已完成）**
+**当前首要任务：RETRIEVAL-002（AutoMergingRetriever，依赖 INDEX-001 已完成）**
 
-目标：在 src/engine.py 中实现混合检索：
-- 向量检索（VectorIndexRetriever）+ BM25 关键词检索（BM25Retriever）并行
-- 使用 QueryFusionRetriever 以 RRF 算法融合两路结果
-- 替换现有的纯向量检索
-- pyproject.toml 新增 llama-index-retrievers-bm25 依赖
+目标：在 src/engine.py 中实现 AutoMergingRetriever：
+- 检索时使用子节点（chunk_size=256）精确定位
+- 生成时自动合并为父节点（chunk_size=1024）提供完整上下文
+- source_nodes 的 metadata 中包含 merged_from_children 字段
 
-注意：RETRIEVAL-001 依赖 INFRA-002（已完成），优先级 1-High。
+注意：RETRIEVAL-002 依赖 INDEX-001（已完成），优先级 1-High。
+参考已知卡点 1：AutoMergingRetriever 需要手动传入两个 ChromaVectorStore 实例。
 
 ---
 
@@ -52,7 +52,12 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 原因：IngestionPipeline 只支持单个 vector_store，无法同时管理父子两个 ChromaDB collection。
 自定义 SHA-256 hash 比对方案：docstore.json 存储 {file_path: hash}，
 每次运行时比对 hash，只对变更文档重新切分和向量化，删除文档时清除对应节点。
-实现简单、可控，完全满足增量更新需求。
+
+**决策 8：RETRIEVAL-001 混合检索不使用 SimilarityPostprocessor**
+原因：RRF（Reciprocal Rank Fusion）分数范围约 [0, 0.016]，不是相似度分数。
+若使用 SimilarityPostprocessor(similarity_cutoff=0.3)，会过滤掉所有节点。
+解决方案：直接依赖 QueryFusionRetriever 的 similarity_top_k 控制返回数量。
+QueryFusionRetriever 需要显式传入 llm 参数，否则会尝试初始化默认 OpenAI LLM 报错。
 
 ---
 
@@ -85,21 +90,21 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 
 ### [Next Steps]
 
-**INDEX-003 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 RETRIEVAL-001：**
+**RETRIEVAL-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 RETRIEVAL-002：**
 
-INDEX-003 完成内容：
-- src/indexer.py 新增 _compute_file_hash() / _load_docstore() / _save_docstore() /
-  _get_changed_documents() / _delete_nodes_by_file() / _upsert_nodes_to_collection() 六个辅助函数
-- build_index() 重写为增量更新模式：首次全量构建，后续只处理变更文档
-- docstore 持久化到 data/docstore.json，记录 {file_path: sha256_hash} 映射
-- 控制台输出：'X 个文档已更新，Y 个文档跳过（未变更）'
-- 验证通过：连续两次运行 build_index.py，第二次输出 '0 个文档需要更新' ✅
+RETRIEVAL-001 完成内容：
+- pyproject.toml 新增 llama-index-retrievers-bm25 依赖（bm25s==0.3.3）
+- src/engine.py 重写：VectorIndexRetriever + BM25Retriever + QueryFusionRetriever(RRF)
+- 新增 _load_all_nodes_from_chroma() 辅助函数，从 ChromaDB 加载节点文本重建 BM25 索引
+- 两路各召回 TOP_K*2=12 个候选，RRF 融合后返回 TOP_K=6 个
+- 验证通过：query('RAGAS框架') 返回 6 个 source_nodes，vector_hits=12, bm25_hits=12 ✅
 
-RETRIEVAL-001 任务要点：
-1. 在 src/engine.py 中实现混合检索
-2. 向量检索（VectorIndexRetriever）+ BM25 关键词检索（BM25Retriever）并行
-3. 使用 QueryFusionRetriever 以 RRF 算法融合两路结果
-4. pyproject.toml 新增 llama-index-retrievers-bm25 依赖
-5. 验证：from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('RAGAS框架'); assert len(r.source_nodes) > 0
+RETRIEVAL-002 任务要点：
+1. 在 src/engine.py 中实现 AutoMergingRetriever
+2. 检索时用子节点（pm_knowledge_child）精确定位
+3. 生成时自动合并为父节点（pm_knowledge_parent）提供完整上下文
+4. 需要同时加载两个 ChromaDB collection（child + parent）
+5. source_nodes 的 metadata 中包含 merged_from_children 字段
+6. 验证：query('PM转型的三个阶段') 返回的 source_nodes 的 node_type 应为 parent
 
-**RETRIEVAL-001 依赖 INFRA-002（已完成），优先级 1-High**
+**RETRIEVAL-002 依赖 INDEX-001（已完成），优先级 1-High**
