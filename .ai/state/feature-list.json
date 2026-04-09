@@ -83,7 +83,7 @@
       "task_id": "INDEX-003",
       "description": "在 src/indexer.py 中实现增量更新机制：使用 LlamaIndex IngestionPipeline + SimpleDocumentStore，通过文件 hash 比对跳过未变更文档，只对新增/修改的文档重新向量化",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python build_index.py && uv run python build_index.py  # 第二次运行应输出 '0 个文档需要更新'",
       "metadata": {
         "files_affected": ["src/indexer.py", "build_index.py", "data/docstore.json"],

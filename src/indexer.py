@@ -17,8 +17,17 @@ ChromaDB 集合约定：
     section     — 节点所属的一级标题（## 级别），无法提取时为空字符串
     node_type   — "parent" 或 "child"
     parent_id   — 子节点专有，指向父节点的 node_id
+
+增量更新机制（INDEX-003）：
+    docstore 持久化路径：data/docstore.json
+    策略：对每个文档计算 SHA-256 hash，与 docstore 中记录的 hash 比对。
+          hash 未变更的文档跳过向量化；新增/修改的文档重新切分并写入 ChromaDB。
+          删除的文档从 ChromaDB 中清除对应节点。
+    控制台输出：'X 个文档已更新，Y 个文档跳过（未变更）'
 """
 
+import hashlib
+import json
 import re
 import sys
 import chromadb
@@ -45,6 +54,9 @@ CHILD_CHUNK_SIZE = 256
 # ChromaDB collection 名称约定
 COLLECTION_PARENT = "pm_knowledge_parent"
 COLLECTION_CHILD = "pm_knowledge_child"
+
+# docstore 持久化路径（INDEX-003 增量更新）
+DOCSTORE_PATH = "./data/docstore.json"
 
 # ── doc_type 映射表（文件名前缀 → 枚举值）──────────────────
 _DOC_TYPE_MAP: dict[str, str] = {
@@ -116,6 +128,167 @@ def _inject_metadata(nodes: list[BaseNode], file_name: str) -> None:
             node.metadata["section"] = _extract_section(node.text)
 
 
+def _compute_file_hash(file_path: str) -> str:
+    """
+    计算文件内容的 SHA-256 hash，用于增量更新的变更检测。
+
+    Args:
+        file_path: 文件绝对或相对路径
+
+    Returns:
+        十六进制 hash 字符串（64 位）
+    """
+    sha256 = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
+
+
+def _load_docstore(docstore_path: str) -> dict[str, str]:
+    """
+    从 JSON 文件加载 docstore（文件路径 → hash 的映射）。
+    文件不存在时返回空字典（首次运行场景）。
+
+    Args:
+        docstore_path: docstore JSON 文件路径
+
+    Returns:
+        {file_path: sha256_hash} 字典
+    """
+    path = Path(docstore_path)
+    if not path.exists():
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data.get("file_hashes", {})
+    except (json.JSONDecodeError, KeyError):
+        return {}
+
+
+def _save_docstore(docstore_path: str, file_hashes: dict[str, str]) -> None:
+    """
+    将 docstore（文件路径 → hash 的映射）持久化到 JSON 文件。
+
+    Args:
+        docstore_path: docstore JSON 文件路径
+        file_hashes: {file_path: sha256_hash} 字典
+    """
+    path = Path(docstore_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"file_hashes": file_hashes}, f, ensure_ascii=False, indent=2)
+
+
+def _get_changed_documents(
+    documents: list,
+    stored_hashes: dict[str, str],
+) -> tuple[list, list, list]:
+    """
+    对比当前文档列表与 docstore 中记录的 hash，找出变更情况。
+
+    Args:
+        documents: SimpleDirectoryReader 加载的文档列表
+        stored_hashes: docstore 中已记录的 {file_path: hash} 字典
+
+    Returns:
+        (changed_docs, unchanged_docs, deleted_file_paths) 三元组：
+            changed_docs       — 新增或内容变更的文档（需要重新向量化）
+            unchanged_docs     — hash 未变更的文档（跳过）
+            deleted_file_paths — 在 docstore 中存在但当前 docs/ 中已删除的文件路径
+    """
+    current_hashes: dict[str, str] = {}
+    changed_docs = []
+    unchanged_docs = []
+
+    for doc in documents:
+        file_path = doc.metadata.get("file_path", "")
+        if not file_path:
+            # 无法获取路径的文档，保守处理为需要更新
+            changed_docs.append(doc)
+            continue
+
+        current_hash = _compute_file_hash(file_path)
+        current_hashes[file_path] = current_hash
+
+        if stored_hashes.get(file_path) == current_hash:
+            unchanged_docs.append(doc)
+        else:
+            changed_docs.append(doc)
+
+    # 找出已删除的文件（在 docstore 中有记录，但当前不存在）
+    deleted_file_paths = [
+        fp for fp in stored_hashes if fp not in current_hashes
+    ]
+
+    return changed_docs, unchanged_docs, deleted_file_paths
+
+
+def _delete_nodes_by_file(
+    chroma_client: chromadb.PersistentClient,
+    collection_name: str,
+    file_path: str,
+) -> int:
+    """
+    从指定 ChromaDB collection 中删除属于某个文件的所有节点。
+
+    Args:
+        chroma_client: ChromaDB 客户端
+        collection_name: collection 名称
+        file_path: 文件路径（与节点 metadata 中的 file_path 字段匹配）
+
+    Returns:
+        删除的节点数量
+    """
+    try:
+        collection = chroma_client.get_collection(collection_name)
+    except Exception:
+        return 0
+
+    # 查询该文件对应的所有节点 ID
+    results = collection.get(
+        where={"file_path": file_path},
+        include=[],  # 只需要 IDs
+    )
+    ids_to_delete = results.get("ids", [])
+    if ids_to_delete:
+        collection.delete(ids=ids_to_delete)
+    return len(ids_to_delete)
+
+
+def _upsert_nodes_to_collection(
+    chroma_client: chromadb.PersistentClient,
+    collection_name: str,
+    nodes: list[BaseNode],
+    file_path: str,
+) -> None:
+    """
+    将节点写入 ChromaDB collection（先删除该文件的旧节点，再插入新节点）。
+    这样可以保证增量更新时不产生重复数据。
+
+    Args:
+        chroma_client: ChromaDB 客户端
+        collection_name: collection 名称
+        nodes: 要写入的节点列表
+        file_path: 节点来源文件路径（用于删除旧节点）
+    """
+    if not nodes:
+        return
+
+    # 先删除该文件的旧节点
+    _delete_nodes_by_file(chroma_client, collection_name, file_path)
+
+    # 获取 collection
+    collection = chroma_client.get_or_create_collection(
+        collection_name,
+        metadata={"hnsw:space": "cosine"},
+    )
+    vector_store = ChromaVectorStore(chroma_collection=collection)
+    storage_ctx = StorageContext.from_defaults(vector_store=vector_store)
+    VectorStoreIndex(nodes, storage_context=storage_ctx, show_progress=False)
+
+
 def _setup_embed_model() -> OpenAIEmbedding:
     """初始化并返回 Embedding 模型，同时注入 LlamaIndex 全局 Settings"""
     embed_model = OpenAIEmbedding(
@@ -144,11 +317,16 @@ def _reset_collection(client: chromadb.PersistentClient, name: str):
 
 def build_index(dry_run: bool = False) -> Optional[dict]:
     """
-    构建分层 RAG 知识库索引，并为所有节点注入结构化 metadata。
+    构建分层 RAG 知识库索引，支持增量更新（INDEX-003）。
+
+    增量更新策略：
+        - 首次运行：全量构建，写入所有文档的节点，保存 docstore
+        - 后续运行：对比文件 hash，只处理新增/修改的文档，跳过未变更文档
+        - 删除文档：从 ChromaDB 中清除对应节点，从 docstore 中移除记录
 
     Args:
         dry_run: 若为 True，只切分文档不写入 ChromaDB，返回节点统计字典。
-                 若为 False，全量构建并写入 ChromaDB，返回 None。
+                 若为 False，增量构建并写入 ChromaDB，返回 None。
 
     Returns:
         dry_run=True  时返回 {'parent_nodes': int, 'child_nodes': int}
@@ -158,7 +336,7 @@ def build_index(dry_run: bool = False) -> Optional[dict]:
     if dry_run:
         print("🔍 [dry_run] 分层切分预览（不写入 ChromaDB）")
     else:
-        print("🚀 开始构建 RAG 知识库索引（分层索引 + 元数据注入）")
+        print("🚀 开始构建 RAG 知识库索引（分层索引 + 增量更新）")
     print("=" * 60)
 
     # 1. 加载 Embedding 模型（dry_run 时跳过，节省时间）
@@ -181,113 +359,140 @@ def build_index(dry_run: bool = False) -> Optional[dict]:
         required_exts=[".md", ".txt", ".pdf"],
     ).load_data()
 
-    print(f"✅ 共加载 {len(documents)} 个文档")
-    for doc in documents:
-        fname = Path(doc.metadata.get("file_name", "未知")).name
-        print(f"   - {fname}（{len(doc.text)} 字符）")
+    print(f"✅ 共扫描到 {len(documents)} 个文档")
 
-    # 3. HierarchicalNodeParser 分层切分
-    print(f"\n✂️  分层切分文档（父节点={PARENT_CHUNK_SIZE} token，子节点={CHILD_CHUNK_SIZE} token）...")
-    parser = HierarchicalNodeParser.from_defaults(
-        chunk_sizes=[PARENT_CHUNK_SIZE, CHILD_CHUNK_SIZE],
-    )
-    all_nodes = parser.get_nodes_from_documents(documents)
-
-    # 分离父节点（根节点）和子节点（叶节点）
-    parent_nodes = get_root_nodes(all_nodes)
-    child_nodes = get_leaf_nodes(all_nodes)
-
-    # 过滤掉文本过短的节点
-    parent_nodes = [n for n in parent_nodes if len(n.text.strip()) >= 50]
-    child_nodes = [n for n in child_nodes if len(n.text.strip()) >= 20]
-
-    # 4. 注入基础 metadata（node_type / parent_id）
-    for node in child_nodes:
-        if node.parent_node:
-            node.metadata["parent_id"] = node.parent_node.node_id
-        node.metadata["node_type"] = "child"
-
-    for node in parent_nodes:
-        node.metadata["node_type"] = "parent"
-
-    # 5. 注入结构化 metadata（INDEX-002）：doc_title / doc_type / section
-    #    按文档分组注入，确保每个节点的 metadata 与其来源文档对应
-    print("\n🏷️  注入结构化 metadata（doc_title / doc_type / section）...")
-
-    # 建立 node_id → file_name 的映射（通过 source_node 关系追溯）
-    # LlamaIndex 节点的 metadata 中已包含 file_name（由 SimpleDirectoryReader 注入）
-    for node in parent_nodes + child_nodes:
-        file_name = node.metadata.get("file_name", "")
-        if file_name:
-            _inject_metadata([node], Path(file_name).name)
-
-    # 验证注入结果（抽样打印）
-    sample_child = next((n for n in child_nodes if n.metadata.get("doc_type")), None)
-    if sample_child:
-        print(f"   ✅ 示例子节点 metadata：doc_type={sample_child.metadata['doc_type']}, "
-              f"doc_title={sample_child.metadata['doc_title']}, "
-              f"section={sample_child.metadata.get('section', '')!r}")
-
-    print(f"✅ 切分完成：父节点 {len(parent_nodes)} 个，子节点 {len(child_nodes)} 个")
-    assert len(child_nodes) > len(parent_nodes), (
-        f"子节点数量（{len(child_nodes)}）应大于父节点数量（{len(parent_nodes)}），请检查文档内容"
-    )
-
-    # dry_run 模式：只返回统计，不写库
+    # dry_run 模式：跳过增量逻辑，直接全量切分
     if dry_run:
+        parser = HierarchicalNodeParser.from_defaults(
+            chunk_sizes=[PARENT_CHUNK_SIZE, CHILD_CHUNK_SIZE],
+        )
+        all_nodes = parser.get_nodes_from_documents(documents)
+        parent_nodes = [n for n in get_root_nodes(all_nodes) if len(n.text.strip()) >= 50]
+        child_nodes = [n for n in get_leaf_nodes(all_nodes) if len(n.text.strip()) >= 20]
         stats = {"parent_nodes": len(parent_nodes), "child_nodes": len(child_nodes)}
         print(f"\n[dry_run] 统计结果：{stats}")
         return stats
 
-    # 6. 初始化 ChromaDB，分别创建父/子两个 collection
+    # 3. 增量更新：加载 docstore，比对文件 hash
+    docstore_path = DOCSTORE_PATH
+    stored_hashes = _load_docstore(docstore_path)
+    is_first_run = len(stored_hashes) == 0
+
+    if is_first_run:
+        print("\n📋 首次运行，将全量构建索引...")
+        changed_docs = documents
+        unchanged_docs = []
+        deleted_file_paths = []
+    else:
+        print(f"\n🔍 检测文档变更（docstore：{docstore_path}）...")
+        changed_docs, unchanged_docs, deleted_file_paths = _get_changed_documents(
+            documents, stored_hashes
+        )
+
+    # 打印变更摘要
+    print(f"   📝 {len(changed_docs)} 个文档需要更新（新增/修改）")
+    print(f"   ⏭️  {len(unchanged_docs)} 个文档跳过（未变更）")
+    if deleted_file_paths:
+        print(f"   🗑️  {len(deleted_file_paths)} 个文档已删除，将清除对应节点")
+
+    # 如果没有任何变更，直接退出
+    if not changed_docs and not deleted_file_paths:
+        print(f"\n✅ 0 个文档需要更新，索引已是最新状态，跳过构建。")
+        return None
+
+    # 4. 初始化 ChromaDB
     chroma_dir = settings.CHROMA_DIR
-    print(f"\n🗄️  初始化 ChromaDB（存储路径：{chroma_dir}）...")
+    print(f"\n🗄️  连接 ChromaDB（存储路径：{chroma_dir}）...")
     Path(chroma_dir).mkdir(parents=True, exist_ok=True)
     chroma_client = chromadb.PersistentClient(path=chroma_dir)
 
-    # 清理旧的单集合（兼容 INFRA-002 遗留的 pm_knowledge collection）
-    for legacy_name in [settings.COLLECTION_NAME]:
-        try:
-            chroma_client.delete_collection(legacy_name)
-            print(f"   ♻️  已清除旧集合（兼容清理）：{legacy_name}")
-        except Exception:
-            pass
+    # 首次运行时：清理旧的单集合（兼容 INFRA-002 遗留的 pm_knowledge collection）
+    if is_first_run:
+        for legacy_name in [settings.COLLECTION_NAME]:
+            try:
+                chroma_client.delete_collection(legacy_name)
+                print(f"   ♻️  已清除旧集合（兼容清理）：{legacy_name}")
+            except Exception:
+                pass
+        # 首次运行时重建两个 collection
+        _reset_collection(chroma_client, COLLECTION_PARENT)
+        _reset_collection(chroma_client, COLLECTION_CHILD)
+        print("✅ ChromaDB 初始化完成（父/子两个 collection）")
+    else:
+        print("✅ ChromaDB 连接成功")
 
-    parent_collection = _reset_collection(chroma_client, COLLECTION_PARENT)
-    child_collection = _reset_collection(chroma_client, COLLECTION_CHILD)
-    print("✅ ChromaDB 初始化完成（父/子两个 collection）")
+    # 5. 处理已删除的文档：从 ChromaDB 中清除对应节点
+    if deleted_file_paths:
+        print(f"\n🗑️  清除已删除文档的节点...")
+        for file_path in deleted_file_paths:
+            parent_deleted = _delete_nodes_by_file(chroma_client, COLLECTION_PARENT, file_path)
+            child_deleted = _delete_nodes_by_file(chroma_client, COLLECTION_CHILD, file_path)
+            fname = Path(file_path).name
+            print(f"   - {fname}：删除父节点 {parent_deleted} 个，子节点 {child_deleted} 个")
+            # 从 stored_hashes 中移除
+            stored_hashes.pop(file_path, None)
 
-    # 7. 向量化并写入 ChromaDB
-    print(f"\n🔢 向量化子节点（{len(child_nodes)} 个，用于检索）...")
-    child_vector_store = ChromaVectorStore(chroma_collection=child_collection)
-    child_storage_ctx = StorageContext.from_defaults(vector_store=child_vector_store)
-    VectorStoreIndex(
-        child_nodes,
-        storage_context=child_storage_ctx,
-        show_progress=True,
-    )
-    print("✅ 子节点向量化完成")
+    # 6. 处理变更文档：切分 → 注入 metadata → 写入 ChromaDB
+    total_parent_written = 0
+    total_child_written = 0
 
-    print(f"\n🔢 向量化父节点（{len(parent_nodes)} 个，用于生成）...")
-    parent_vector_store = ChromaVectorStore(chroma_collection=parent_collection)
-    parent_storage_ctx = StorageContext.from_defaults(vector_store=parent_vector_store)
-    VectorStoreIndex(
-        parent_nodes,
-        storage_context=parent_storage_ctx,
-        show_progress=True,
-    )
-    print("✅ 父节点向量化完成")
+    if changed_docs:
+        print(f"\n✂️  切分并向量化 {len(changed_docs)} 个变更文档...")
+        parser = HierarchicalNodeParser.from_defaults(
+            chunk_sizes=[PARENT_CHUNK_SIZE, CHILD_CHUNK_SIZE],
+        )
 
-    # 8. 打印统计信息
-    print(f"\n📊 索引统计：")
-    print(f"   - 文档数量：{len(documents)}")
-    print(f"   - 父节点数量：{len(parent_nodes)}（chunk_size={PARENT_CHUNK_SIZE}，collection={COLLECTION_PARENT}）")
-    print(f"   - 子节点数量：{len(child_nodes)}（chunk_size={CHILD_CHUNK_SIZE}，collection={COLLECTION_CHILD}）")
+        for doc in changed_docs:
+            file_path = doc.metadata.get("file_path", "")
+            file_name = Path(file_path).name if file_path else "未知"
+            print(f"\n   📄 处理：{file_name}")
+
+            # 切分单个文档
+            all_nodes = parser.get_nodes_from_documents([doc])
+            doc_parent_nodes = [n for n in get_root_nodes(all_nodes) if len(n.text.strip()) >= 50]
+            doc_child_nodes = [n for n in get_leaf_nodes(all_nodes) if len(n.text.strip()) >= 20]
+
+            # 注入基础 metadata（node_type / parent_id）
+            for node in doc_child_nodes:
+                if node.parent_node:
+                    node.metadata["parent_id"] = node.parent_node.node_id
+                node.metadata["node_type"] = "child"
+            for node in doc_parent_nodes:
+                node.metadata["node_type"] = "parent"
+
+            # 注入结构化 metadata（doc_title / doc_type / section）
+            for node in doc_parent_nodes + doc_child_nodes:
+                fn = node.metadata.get("file_name", "")
+                if fn:
+                    _inject_metadata([node], Path(fn).name)
+
+            # 写入 ChromaDB（先删旧节点，再插新节点）
+            _upsert_nodes_to_collection(chroma_client, COLLECTION_PARENT, doc_parent_nodes, file_path)
+            _upsert_nodes_to_collection(chroma_client, COLLECTION_CHILD, doc_child_nodes, file_path)
+
+            total_parent_written += len(doc_parent_nodes)
+            total_child_written += len(doc_child_nodes)
+            print(f"      ✅ 父节点 {len(doc_parent_nodes)} 个，子节点 {len(doc_child_nodes)} 个 → 已写入 ChromaDB")
+
+            # 更新 stored_hashes（记录最新 hash）
+            if file_path:
+                stored_hashes[file_path] = _compute_file_hash(file_path)
+
+    # 7. 持久化 docstore（保存最新 hash 状态）
+    _save_docstore(docstore_path, stored_hashes)
+    print(f"\n💾 docstore 已更新：{docstore_path}（记录 {len(stored_hashes)} 个文档的 hash）")
+
+    # 8. 打印最终统计
+    print(f"\n📊 本次构建统计：")
+    print(f"   - {len(changed_docs)} 个文档已更新，{len(unchanged_docs)} 个文档跳过（未变更）")
+    if deleted_file_paths:
+        print(f"   - {len(deleted_file_paths)} 个文档已删除，对应节点已清除")
+    print(f"   - 本次写入父节点：{total_parent_written} 个（collection={COLLECTION_PARENT}）")
+    print(f"   - 本次写入子节点：{total_child_written} 个（collection={COLLECTION_CHILD}）")
     print(f"   - 存储路径：{chroma_dir}")
-    print(f"   - metadata 字段：doc_title / doc_type / section / node_type / parent_id")
 
     print("\n" + "=" * 60)
-    print("🎉 分层索引构建完成！现在可以运行 app.py 启动对话界面")
+    print("🎉 索引构建完成！现在可以运行 app.py 启动对话界面")
     print("   运行命令：uv run chainlit run app.py")
     print("=" * 60)
 

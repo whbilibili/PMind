@@ -1,20 +1,20 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：Phase 2 - 索引层优化（INDEX-001/002 已完成，INDEX-003 待开始）
+# 当前阶段：Phase 3 - 检索层优化（INDEX-003 已完成，下一步 RETRIEVAL-001）
 
 ---
 
 ### [Current Focus]
 
-**当前首要任务：INDEX-003（增量更新，依赖 INDEX-001 已完成）**
+**当前首要任务：RETRIEVAL-001（混合检索，依赖 INFRA-002 已完成）**
 
-目标：在 src/indexer.py 中实现增量更新机制：
-- 使用 LlamaIndex IngestionPipeline + SimpleDocumentStore
-- 通过文件 hash 比对跳过未变更文档
-- 只对新增/修改的文档重新向量化
-- 控制台输出明确显示：'X 个文档已更新，Y 个文档跳过（未变更）'
+目标：在 src/engine.py 中实现混合检索：
+- 向量检索（VectorIndexRetriever）+ BM25 关键词检索（BM25Retriever）并行
+- 使用 QueryFusionRetriever 以 RRF 算法融合两路结果
+- 替换现有的纯向量检索
+- pyproject.toml 新增 llama-index-retrievers-bm25 依赖
 
-注意：INDEX-003 依赖 INDEX-001（已完成），与 INDEX-002 并列，优先级 2-Medium。
+注意：RETRIEVAL-001 依赖 INFRA-002（已完成），优先级 1-High。
 
 ---
 
@@ -48,6 +48,12 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 原因：CondensePlusContextChatEngine 的流式 API 与 query_engine 的流式 API 不同，
 先切换到 ChatEngine 再加流式，比反过来少一次重构。
 
+**决策 7：INDEX-003 增量更新采用自定义 hash 比对，而非 IngestionPipeline**
+原因：IngestionPipeline 只支持单个 vector_store，无法同时管理父子两个 ChromaDB collection。
+自定义 SHA-256 hash 比对方案：docstore.json 存储 {file_path: hash}，
+每次运行时比对 hash，只对变更文档重新切分和向量化，删除文档时清除对应节点。
+实现简单、可控，完全满足增量更新需求。
+
 ---
 
 ### [Blockers & Solutions]
@@ -79,21 +85,21 @@ bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一
 
 ### [Next Steps]
 
-**INDEX-002 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INDEX-003：**
+**INDEX-003 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 RETRIEVAL-001：**
 
-INDEX-002 完成内容：
-- src/indexer.py 新增 _parse_doc_title() / _parse_doc_type() / _extract_section() / _inject_metadata() 四个辅助函数
-- _inject_metadata() 在切分后为所有节点注入 doc_title、doc_type、section 三个字段
-- doc_type 映射：01→trend, 02→career, 03→methodology, 04→skills, 05→interview, 其他→other
-- section 从节点文本中提取第一个 ## 标题，无标题则为空字符串
-- 全量构建已完成，81 个子节点均包含 doc_type 字段 ✅
-- 验证命令通过：pm_knowledge_child 中 doc_type 字段存在 ✅
+INDEX-003 完成内容：
+- src/indexer.py 新增 _compute_file_hash() / _load_docstore() / _save_docstore() /
+  _get_changed_documents() / _delete_nodes_by_file() / _upsert_nodes_to_collection() 六个辅助函数
+- build_index() 重写为增量更新模式：首次全量构建，后续只处理变更文档
+- docstore 持久化到 data/docstore.json，记录 {file_path: sha256_hash} 映射
+- 控制台输出：'X 个文档已更新，Y 个文档跳过（未变更）'
+- 验证通过：连续两次运行 build_index.py，第二次输出 '0 个文档需要更新' ✅
 
-INDEX-003 任务要点：
-1. 在 src/indexer.py 中实现增量更新：使用 IngestionPipeline + SimpleDocumentStore
-2. 通过文件 hash 跳过未变更文档，只对新增/修改文档重新向量化
-3. docstore 持久化到 data/docstore.json
-4. 控制台输出：'X 个文档已更新，Y 个文档跳过（未变更）'
-5. 验证：连续运行两次 build_index.py，第二次输出 '0 个文档需要更新'
+RETRIEVAL-001 任务要点：
+1. 在 src/engine.py 中实现混合检索
+2. 向量检索（VectorIndexRetriever）+ BM25 关键词检索（BM25Retriever）并行
+3. 使用 QueryFusionRetriever 以 RRF 算法融合两路结果
+4. pyproject.toml 新增 llama-index-retrievers-bm25 依赖
+5. 验证：from src.engine import load_query_engine; qe = load_query_engine(); r = qe.query('RAGAS框架'); assert len(r.source_nodes) > 0
 
-**INDEX-003 依赖 INDEX-001（已完成），优先级 2-Medium**
+**RETRIEVAL-001 依赖 INFRA-002（已完成），优先级 1-High**
