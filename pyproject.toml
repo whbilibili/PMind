@@ -1,0 +1,18 @@
+[project]
+name = "my-rag"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.13"
+dependencies = [
+    "chainlit",
+    "chromadb",
+    "llama-index",
+    "llama-index-embeddings-huggingface",
+    "llama-index-embeddings-openai>=0.6.0",
+    "llama-index-llms-ollama",
+    "llama-index-llms-openai>=0.7.5",
+    "llama-index-llms-openai-like>=0.7.1",
+    "llama-index-readers-file",
+    "llama-index-vector-stores-chroma",
+    "python-dotenv>=1.2.2",
+]

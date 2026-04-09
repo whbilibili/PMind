@@ -1,0 +1,102 @@
+# RAG 系统优化工程 · 进度追踪器
+# 最后更新：2026-04-09
+# 当前阶段：Phase 1 - 基础设施重构（INFRA-001 已完成，INFRA-002 待开始）
+
+---
+
+### [Current Focus]
+
+**当前首要任务：INFRA-001 → INFRA-002（必须串行完成，后续所有任务的前置依赖）**
+
+从 INFRA-001 开始，目标是把 app.py 和 build_index.py 中的硬编码配置抽离到 .env。
+关键文件：
+- `app.py`（第 22-34 行）：API_KEY、API_BASE_URL、LLM_MODEL、EMBED_MODEL、TOP_K、MIN_SCORE 全部硬编码
+- `build_index.py`（第 27-32 行）：API_KEY、API_BASE_URL、EMBED_MODEL 重复硬编码
+
+INFRA-001 完成后立即执行 INFRA-002，建立 src/ 模块结构，这是后续所有优化任务的物理基础。
+
+---
+
+### [Key Decisions]
+
+**决策 1：产物放在项目内部（.ai/ 目录），而非外部文件系统**
+原因：这些产物（任务清单、进度追踪、架构文档）与代码强绑定，需要随代码一起版本管理。
+多 Session Agent 接力时可直接 `git pull` 后读取，不依赖外部路径或环境变量。
+反例：放在 ~/Desktop/rag-tasks/ 这类路径，换机器或换用户就找不到了。
+
+**决策 2：优化任务分 7 个 Phase，严格按依赖顺序执行**
+Phase 1（基础设施）→ Phase 2（索引）→ Phase 3（检索）→ Phase 4（查询）→ Phase 5（后处理）→ Phase 6（生成）→ Phase 7（评估）
+原因：后续 Phase 的代码都依赖 src/ 模块结构（INFRA-002），跳过会导致文件路径混乱。
+RETRIEVAL-002（AutoMerging）强依赖 INDEX-001（分层索引），不能乱序。
+
+**决策 3：Reranker 选用 BAAI/bge-reranker-base 而非 Cohere API**
+原因：项目已使用内网 API（newapi.waimai.st.sankuai.com），引入外部 Cohere API 增加网络依赖。
+bge-reranker-base 本地运行，约 1.1GB，中文效果与 bge-m3 同源，一致性好。
+注意：首次运行会触发 HuggingFace 模型下载，需要网络或提前缓存。
+
+**决策 4：混合检索的 BM25 索引存储在内存，不持久化**
+原因：BM25 是基于词频的统计索引，每次从 ChromaDB 加载节点文本后重建，耗时 < 1 秒。
+持久化 BM25 索引反而增加了文件同步的复杂度（向量库更新时 BM25 也要同步更新）。
+
+**决策 5：评估集（EVAL-001）必须手工编写，不能用 LLM 自动生成**
+原因：用同一个 LLM 既生成评估集又评估自己，会产生自我验证偏差（模型倾向于给自己高分）。
+25 题的规模足够覆盖 5 个主题，手工编写可控制难度分布。
+
+**决策 6：流式输出（GEN-002）与多轮对话（GEN-001）的实现顺序**
+先做 GEN-001（多轮对话），再做 GEN-002（流式输出）。
+原因：CondensePlusContextChatEngine 的流式 API 与 query_engine 的流式 API 不同，
+先切换到 ChatEngine 再加流式，比反过来少一次重构。
+
+---
+
+### [Blockers & Solutions]
+
+**已知卡点 1：HierarchicalNodeParser 的 ChromaDB 存储方案**
+问题：LlamaIndex 的 AutoMergingRetriever 默认使用 SimpleDocumentStore（内存/本地 JSON），
+不直接支持把父子节点分别存入 ChromaDB 的两个 collection。
+解决方案：父节点存入 pm_knowledge_parent collection，子节点存入 pm_knowledge_child collection，
+在 AutoMergingRetriever 初始化时手动传入两个 ChromaVectorStore 实例。
+参考：LlamaIndex 文档 AutoMergingRetriever with custom storage。
+
+**已知卡点 2：RouterQueryEngine 的路由准确率**
+问题：当用户问题跨越多个主题时（如"面试时如何展示RAG技术理解"），路由器可能选错子引擎。
+解决方案：RouterQueryEngine 配置 selector_mode="multi"，允许同时查询多个子引擎并合并结果。
+如果路由准确率仍不理想，降级方案是去掉路由，直接用全局混合检索（RETRIEVAL-001）。
+
+**已知卡点 3：CondensePlusContextChatEngine 与 Chainlit 的集成**
+问题：Chainlit 的 on_message 是无状态的，每次调用都是新的函数执行上下文。
+解决方案：在 cl.on_chat_start 中初始化 ChatEngine 并存入 cl.user_session，
+在 cl.on_message 中从 session 取出 ChatEngine 实例调用 achat()。
+死胡同：不要尝试在模块级别维护全局 ChatEngine 实例，多用户并发时会串话。
+
+**已知卡点 4：RAGAS 评估需要 OpenAI API**
+问题：RAGAS 默认使用 OpenAI 的 GPT 模型作为评估 LLM，但项目使用内网 API。
+解决方案：RAGAS 支持自定义 LLM，在 run_eval.py 中配置 ragas.llms.LangchainLLMWrapper，
+传入与 app.py 相同的 OpenAILike 实例，指向内网 API。
+
+---
+
+### [Next Steps]
+
+**INFRA-001 已于 2026-04-09 完成。下一个 Coding Agent 启动后，直接执行 INFRA-002：**
+
+INFRA-001 完成内容：
+- app.py 和 build_index.py 中所有硬编码配置已迁移到 .env
+- python-dotenv 已加入依赖（pyproject.toml）
+- .env.example 模板已创建，包含所有配置项说明
+- .env 已加入 .gitignore
+- 缺少 .env 时两个文件均抛出明确的 EnvironmentError
+
+INFRA-002 任务要点：
+1. 创建 src/ 目录和 src/__init__.py
+2. 创建 src/config.py：用 pydantic-settings 或 dataclass 封装 settings 单例，从 .env 读取
+3. 创建 src/indexer.py：将 build_index.py 的核心逻辑提取为 build_index() 函数
+4. 创建 src/engine.py：将 app.py 的 load_query_engine() 提取到此模块
+5. app.py 和 build_index.py 改为薄入口，只做 import 和调用
+
+验证命令：
+```bash
+uv run python -c "from src.config import settings; from src.engine import load_query_engine; print('模块导入成功')"
+```
+
+**当前 Phase 1 完成标志**：上述验证命令输出"模块导入成功"且无报错
