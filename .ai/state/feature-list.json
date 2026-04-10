@@ -1,7 +1,7 @@
 {
   "project": "my-rag · RAG 系统优化工程",
   "version": "1.0.0",
-  "last_updated": "2026-04-08",
+  "last_updated": "2026-04-10",
   "tasks": [
     {
       "task_id": "INFRA-001",
@@ -568,7 +568,7 @@
       "task_id": "INTENT-004",
       "description": "新建 eval/test_intent.py：端到端测试意图路由功能，覆盖三个核心场景：(1)专业问题走检索路径并返回来源引用；(2)闲聊走直答路径且回复不含'知识库'字样；(3)分类器调用失败时降级为 KNOWLEDGE 路径，主流程不中断；测试脚本可独立运行，输出 PASS/FAIL 结论",
       "priority": "2-Medium",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python eval/test_intent.py",
       "metadata": {
         "files_affected": [

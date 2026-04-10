@@ -1,17 +1,18 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-10
-# 当前阶段：Phase 8 意图路由（INTENT-001 ~ INTENT-004，共 4 个任务待执行）
+# 当前阶段：全部 23 个任务已完成（含 Phase 8 意图路由）🎉
 
 ---
 
 ### [Current Focus]
 
-**新阶段启动：Phase 8 意图路由**
+**所有任务已完成！最后完成：INTENT-004（端到端测试，14/14 通过）**
 
-前 19 个任务（Phase 1-7）全部完成。本阶段新增 4 个任务，来源：docs/intent-routing-design.md。
-
-首要攻克点：INTENT-001（src/intent.py）和 INTENT-002（src/config.py）无依赖，可并行开始。
-INTENT-001 是核心模块，约 60 行，关键是 classify_intent 的异常降级逻辑和响应解析容错。
+Phase 8 完成情况：
+- INTENT-001：src/intent.py 意图分类器 ✅（classify_intent 异步函数，异常降级+响应容错）
+- INTENT-002：src/config.py 新增配置项 ✅（INTENT_CLASSIFY_ENABLED + CHITCHAT_SYSTEM_PROMPT）
+- INTENT-003：app.py 接入意图路由 ✅（CHITCHAT直答路径+轻量chat_history跨路径连贯）
+- INTENT-004：eval/test_intent.py 端到端测试 ✅（14/14 通过，3个Suite覆盖所有场景）
 
 来源：缺陷工单 ISS-20260409-RNK（promoted_to_task → completed）。
 
@@ -137,4 +138,11 @@ CHITCHAT_SYSTEM_PROMPT: str = Field(default="你是一位 AI 产品顾问助手.
 
 项目完成情况：
 - Phase 1-7（共 19 个任务）：全部 ✅
-- Phase 8（意图路由）：INTENT-001 ⏳ INTENT-002 ⏳ INTENT-003 ⏳ INTENT-004 ⏳
+- Phase 8（意图路由）：INTENT-001 ✅ INTENT-002 ✅ INTENT-003 ✅ INTENT-004 ✅
+
+**全部 23 个任务已完成！**
+
+如需继续优化，建议：
+1. 手动测试意图路由效果（发送"你好"验证闲聊路径，发送"RAG怎么选型"验证知识库路径）
+2. 运行完整 RAGAS 评估（uv run python eval/run_eval.py）生成真实 baseline
+3. 如需异步并行优化（分类和检索预热同时发起），参考决策 21 的升级方案
