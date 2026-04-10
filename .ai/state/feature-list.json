@@ -517,7 +517,7 @@
       "task_id": "INTENT-002",
       "description": "在 src/config.py 中新增两个配置项：INTENT_CLASSIFY_ENABLED（bool，默认 True，可通过 .env 设为 false 关闭分类器）和 CHITCHAT_SYSTEM_PROMPT（str，有合理默认值，可通过 .env 覆盖）；同步更新 .env.example 添加对应配置项说明",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "uv run python -c \"from src.config import settings; assert hasattr(settings, 'INTENT_CLASSIFY_ENABLED'); assert hasattr(settings, 'CHITCHAT_SYSTEM_PROMPT'); print('配置项验证通过')\"",
       "metadata": {
         "files_affected": [

@@ -69,6 +69,24 @@ class Settings:
 如果用户的问题超出知识库范围，请诚实告知，并建议用户查阅其他资料。"""
     ))
 
+    # ── 意图路由配置（Phase 8）────────────────────────────────
+    # 是否启用意图分类器。设为 false 时所有消息直接走知识库路径（调试/回退模式）。
+    INTENT_CLASSIFY_ENABLED: bool = field(
+        default_factory=lambda: os.getenv("INTENT_CLASSIFY_ENABLED", "true").lower() not in ("false", "0", "no")
+    )
+
+    # 闲聊路径使用的 System Prompt，与知识库路径的 SYSTEM_PROMPT 区分。
+    # 定位：友好专业的 AI 产品顾问助手，自然回应闲聊，适时引导专业问题。
+    CHITCHAT_SYSTEM_PROMPT: str = field(default_factory=lambda: os.getenv(
+        "CHITCHAT_SYSTEM_PROMPT",
+        """你是一位 AI 产品顾问助手，性格友好、专业。
+
+你的专业领域是：AI技术趋势、产品经理转型、AI产品设计方法论、技能学习路径、面试准备。
+
+当用户进行日常闲聊时，自然地回应，并在合适时机引导用户提出专业问题。
+不要强行把每句话都往专业领域引，保持对话的自然流畅。"""
+    ))
+
 
 # ── 全局单例（模块级别，进程内只初始化一次）──────────────────
 settings = Settings()
