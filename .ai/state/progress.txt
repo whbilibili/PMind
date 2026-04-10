@@ -1,12 +1,17 @@
 # RAG 系统优化工程 · 进度追踪器
-# 最后更新：2026-04-09
-# 当前阶段：全部 19 个任务已完成（含缺陷修复）🎉
+# 最后更新：2026-04-10
+# 当前阶段：Phase 8 意图路由（INTENT-001 ~ INTENT-004，共 4 个任务待执行）
 
 ---
 
 ### [Current Focus]
 
-**所有任务已完成！最后完成：POSTRET-003（缺陷修复）**
+**新阶段启动：Phase 8 意图路由**
+
+前 19 个任务（Phase 1-7）全部完成。本阶段新增 4 个任务，来源：docs/intent-routing-design.md。
+
+首要攻克点：INTENT-001（src/intent.py）和 INTENT-002（src/config.py）无依赖，可并行开始。
+INTENT-001 是核心模块，约 60 行，关键是 classify_intent 的异常降级逻辑和响应解析容错。
 
 来源：缺陷工单 ISS-20260409-RNK（promoted_to_task → completed）。
 
@@ -54,6 +59,21 @@ ragas 0.4.3 的 collections 指标（Faithfulness 等）使用不同基类，与
 两个类均一并修复，统一继承 BaseNodePostprocessor，使用 PrivateAttr 适配 Pydantic v2。
 原则：凡是挂入 node_postprocessors 的自定义类，必须继承 BaseNodePostprocessor，禁止鸭子类型。
 
+**决策 19：意图路由采用"入口分流"而非"检索后降级"**
+方案选型：在消息入口加 LLM 分类器（意图路由），而非检索后判断相关度（置信度降级）。
+原因：本系统使用 RRF 融合分数，阈值难以标定；入口分流实现简单，检索链完全不动。
+保守策略：误判代价不对称，宁可多走一次检索，也不漏掉专业内容。边界模糊一律走 KNOWLEDGE。
+
+**决策 20：闲聊路径维护独立的轻量 chat_history**
+CondensePlusContextChatEngine 内部有 ChatMemoryBuffer，但闲聊路径绕过了它。
+为保证跨路径上下文连贯（如先闲聊再追问专业内容），在 cl.user_session 额外维护
+chat_history: List[dict]，两条路径均写入，最多 10 轮，与 ChatMemoryBuffer token_limit=4096 对齐。
+死胡同：不要试图复用 ChatMemoryBuffer 给闲聊路径，它与 ChatEngine 强耦合，无法独立读取。
+
+**决策 21：分类器串行调用（初版）**
+初版采用串行：先分类（100-200ms）再检索。实现简单，延迟可接受。
+后续如有性能需求，可升级为异步并行（分类和检索预热同时发起），但初版不做。
+
 ---
 
 ### [Blockers & Solutions]
@@ -79,19 +99,42 @@ ragas 0.4.3 的 collections 指标（Faithfulness 等）使用不同基类，与
 
 ### [Next Steps]
 
-**所有 19 个任务已全部完成（含缺陷修复 POSTRET-003）！**
+**Phase 8 意图路由，执行顺序：**
+
+**Step 1（并行）：先做 INTENT-001 和 INTENT-002，两者无依赖可同时开始**
+
+INTENT-001 — 新建 src/intent.py：
+```python
+# 核心签名
+async def classify_intent(
+    message: str,
+    llm,
+    fallback: str = "KNOWLEDGE"
+) -> Literal["KNOWLEDGE", "CHITCHAT"]
+```
+注意：异常捕获要宽泛（Exception），响应解析取 response.text.strip().split()[0].upper()，
+匹配失败直接返回 fallback，不要 raise。
+
+INTENT-002 — 在 src/config.py 末尾追加两个 Field：
+```python
+INTENT_CLASSIFY_ENABLED: bool = Field(default=True, env="INTENT_CLASSIFY_ENABLED")
+CHITCHAT_SYSTEM_PROMPT: str = Field(default="你是一位 AI 产品顾问助手...", env="CHITCHAT_SYSTEM_PROMPT")
+```
+同步更新 .env.example。
+
+**Step 2（依赖 Step 1）：INTENT-003 改造 app.py**
+
+在 on_message 入口处：
+1. 读取 cl.user_session 中的 chat_history（不存在则初始化为 []）
+2. 若 settings.INTENT_CLASSIFY_ENABLED，调用 await classify_intent(message, llm)
+3. CHITCHAT 路径：用 chat_history 构建 messages，调用 llm.achat(messages)，流式输出
+4. KNOWLEDGE 路径：走现有 chat_engine.astream_chat(message)，逻辑不变
+5. 两条路径回答完成后，均 append 到 chat_history，超过 10 轮则 pop(0)
+
+**Step 3（依赖 Step 2）：INTENT-004 新建 eval/test_intent.py**
+
+验证命令：uv run python eval/test_intent.py
 
 项目完成情况：
-- Phase 1（基础设施重构）：INFRA-001 ✅ INFRA-002 ✅
-- Phase 2（索引层优化）：INDEX-001 ✅ INDEX-002 ✅ INDEX-003 ✅
-- Phase 3（检索层优化）：RETRIEVAL-001 ✅ RETRIEVAL-002 ✅ RETRIEVAL-003 ✅
-- Phase 4（查询优化）：QUERY-001 ✅ QUERY-002 ✅
-- Phase 5（检索后优化）：POSTRET-001 ✅ POSTRET-002 ✅ POSTRET-003 ✅
-- Phase 6（生成层优化）：GEN-001 ✅ GEN-002 ✅ GEN-003 ✅
-- Phase 7（评估体系）：EVAL-001 ✅ EVAL-002 ✅ EVAL-003 ✅
-
-POSTRET-003 已完成，_BGEReranker 和 _ChildToParentPromoter 均已修复，
-同步/异步查询路径均验证通过。如需继续优化，建议：
-1. 运行完整的 RAGAS 评估（所有 25 题）生成真实 baseline
-2. 基于 baseline 数据分析哪些指标最需要改进
-3. 针对性优化（如改进 context_precision 可调整 TOP_K 或 SIMILARITY_CUTOFF）
+- Phase 1-7（共 19 个任务）：全部 ✅
+- Phase 8（意图路由）：INTENT-001 ⏳ INTENT-002 ⏳ INTENT-003 ⏳ INTENT-004 ⏳

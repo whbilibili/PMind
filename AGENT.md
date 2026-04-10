@@ -1,6 +1,6 @@
 # 🤖 AI 协作工程空间全局路由 (Agent Manifest)
 > my-rag · RAG 系统优化工程
-> 最后更新：2026-04-08
+> 最后更新：2026-04-10
 
 ---
 
@@ -28,26 +28,26 @@
 | 文件 | 说明 | 读取时机 |
 |------|------|----------|
 | `@docs/architecture.md` | 系统架构图（Mermaid）与核心模块职责描述 | 了解全局模块依赖时查阅；架构变更时必须更新 |
+| `@docs/intent-routing-design.md` | **意图路由功能设计方案**（待实现）。包含架构图、分类器设计、文件改动清单、任务拆解 | 实现 INTENT-001~004 前必读 |
 | `@README.md` | 项目快速上手指南，包含启动命令和常见问题 | 环境搭建时查阅 |
 
 ### 3. 核心源码 (Source Code) — 💻 按需修改
 
 | 文件/目录 | 说明 | 当前状态 |
 |-----------|------|----------|
-| `app.py` | Chainlit 对话界面入口，包含 on_chat_start / on_message 处理器 | 待重构（INFRA-002 后变为薄入口） |
-| `build_index.py` | 向量索引构建入口，读取 docs/ 并写入 ChromaDB | 待重构（INFRA-002 后变为薄入口） |
-| `src/` | **【待创建】** 核心逻辑模块目录（INFRA-002 创建） | 不存在，INFRA-002 负责创建 |
-| `src/config.py` | 配置加载模块，从 .env 读取所有配置项 | 待创建（INFRA-001/002） |
-| `src/indexer.py` | 索引构建逻辑，包含分层切分、元数据注入、增量更新 | 待创建（INFRA-002 → INDEX-001/002/003） |
-| `src/engine.py` | 查询引擎加载，包含混合检索、Reranker、路由器、ChatEngine | 待创建（INFRA-002 → RETRIEVAL/QUERY/POSTRET/GEN） |
-| `src/router_config.py` | 路由器配置，定义 5 个 QueryEngineTool 及描述 | 待创建（RETRIEVAL-003） |
-| `src/prompts.py` | 动态 Prompt 片段，按 doc_type 差异化注入 | 待创建（GEN-003） |
-| `docs/` | 知识库文档目录（5 篇 Markdown，不要修改） | 稳定 |
-| `eval/` | **【待创建】** 评估体系目录 | 不存在，EVAL-001 负责创建 |
-| `eval/eval_dataset.json` | 25 题评估集，手工编写 | 待创建（EVAL-001） |
-| `eval/run_eval.py` | RAGAS 评估脚本，支持 baseline/compare 模式 | 待创建（EVAL-002/003） |
-| `eval/reports/` | 评估报告存储目录 | 目录已创建，内容待生成 |
-| `data/chroma/` | ChromaDB 向量数据（自动生成，不要手动修改） | 稳定 |
+| `app.py` | Chainlit 对话界面入口，包含 on_chat_start / on_message 处理器 | ✅ 已完成（薄入口，多轮对话 + 流式输出） |
+| `build_index.py` | 向量索引构建入口，读取 docs/ 并写入 ChromaDB | ✅ 已完成（薄入口） |
+| `src/config.py` | 配置加载模块，从 .env 读取所有配置项 | ✅ 已完成 |
+| `src/indexer.py` | 索引构建逻辑，包含分层切分、元数据注入、增量更新 | ✅ 已完成 |
+| `src/engine.py` | 查询引擎加载，包含混合检索、Reranker、路由器、ChatEngine | ✅ 已完成（含 POSTRET-003 缺陷修复） |
+| `src/prompts.py` | 动态 Prompt 片段，按 doc_type 差异化注入 | ✅ 已完成 |
+| `src/intent.py` | **【待创建】** 意图分类器（INTENT-001） | 待实现 |
+| `docs/` | 知识库文档目录（5 篇 Markdown，不要修改） | ✅ 稳定 |
+| `eval/eval_dataset.json` | 25 题评估集，手工编写 | ✅ 已完成 |
+| `eval/run_eval.py` | RAGAS 评估脚本，支持 baseline/compare 模式 | ✅ 已完成 |
+| `eval/test_intent.py` | **【待创建】** 意图路由端到端测试（INTENT-004） | 待实现 |
+| `eval/reports/` | 评估报告存储目录 | ✅ 已创建 |
+| `data/chroma/` | ChromaDB 向量数据（自动生成，不要手动修改） | ✅ 稳定 |
 
 ### 4. 环境配置 (Environment) — 🔧 初始化相关
 
@@ -83,6 +83,11 @@ INFRA-001 (配置抽离)
 EVAL-001 (评估集)
     └── EVAL-002 (RAGAS评估)
             └── EVAL-003 (对比模式)
+
+INTENT-001 (意图分类器) ← 新增，见 docs/intent-routing-design.md
+    └── INTENT-002 (配置项)
+            └── INTENT-003 (app.py 接入路由)
+                    └── INTENT-004 (端到端测试)
 ```
 
 ---
@@ -104,15 +109,16 @@ EVAL-001 (评估集)
 
 ## 📊 当前进度快照
 
-> 更新时间：2026-04-08（项目初始化）
+> 更新时间：2026-04-10
 
 | Phase | 任务数 | 已完成 | 进行中 | 待开始 |
 |-------|--------|--------|--------|--------|
-| Phase 1: 基础设施重构 | 2 | 0 | 0 | 2 |
-| Phase 2: 索引层优化 | 3 | 0 | 0 | 3 |
-| Phase 3: 检索层优化 | 3 | 0 | 0 | 3 |
-| Phase 4: 查询优化 | 2 | 0 | 0 | 2 |
-| Phase 5: 检索后优化 | 2 | 0 | 0 | 2 |
-| Phase 6: 生成层优化 | 3 | 0 | 0 | 3 |
-| Phase 7: 评估体系 | 3 | 0 | 0 | 3 |
-| **合计** | **18** | **0** | **0** | **18** |
+| Phase 1: 基础设施重构 | 2 | 2 | 0 | 0 |
+| Phase 2: 索引层优化 | 3 | 3 | 0 | 0 |
+| Phase 3: 检索层优化 | 3 | 3 | 0 | 0 |
+| Phase 4: 查询优化 | 2 | 2 | 0 | 0 |
+| Phase 5: 检索后优化 | 3 | 3 | 0 | 0 |
+| Phase 6: 生成层优化 | 3 | 3 | 0 | 0 |
+| Phase 7: 评估体系 | 3 | 3 | 0 | 0 |
+| Phase 8: 意图路由（新增） | 4 | 0 | 0 | 4 |
+| **合计** | **23** | **19** | **0** | **4** |

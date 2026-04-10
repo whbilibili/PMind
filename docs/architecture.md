@@ -1,7 +1,7 @@
 # 系统架构文档
 > my-rag · RAG 系统优化工程
-> 版本：1.0（目标架构，对应优化完成后的状态）
-> 最后更新：2026-04-08
+> 版本：1.1（已完成全部优化迭代，含 POSTRET-003 Bug 修复）
+> 最后更新：2026-04-10
 
 ---
 
@@ -181,14 +181,15 @@ sequenceDiagram
 - 双集合存储：子节点存 `pm_knowledge_child`，父节点存 `pm_knowledge_parent`
 
 ### src/engine.py
-负责查询引擎的构建，对外暴露 `load_query_engine()` 和 `load_router_engine()` 函数。
+负责查询引擎的构建，对外暴露 `build_chat_engine()` 函数（GEN-001 多轮对话核心入口）。
 
 核心职责：
 - 混合检索：VectorRetriever + BM25Retriever → QueryFusionRetriever (RRF)
 - 自动合并：AutoMergingRetriever 将子节点检索结果合并为父节点上下文
 - 查询变换：HyDEQueryTransform 生成假设答案向量
-- 后处理链：SimilarityPostprocessor → FlagEmbeddingReranker → LongContextReorder
+- 后处理链：SimilarityPostprocessor → FlagEmbeddingReranker（继承 BaseNodePostprocessor，POSTRET-003 修复）→ LongContextReorder
 - 路由引擎：RouterQueryEngine 按 doc_type 路由到子引擎
+- 多轮对话：CondensePlusContextChatEngine 包装路由引擎，每个 Chainlit session 独立实例，最近 10 轮历史
 
 ### src/router_config.py
 定义 5 个 QueryEngineTool，每个对应一个 doc_type 的子引擎，附带自然语言描述供路由器判断。
@@ -213,7 +214,7 @@ doc_type 映射：
 RAGAS 评估脚本，支持三种运行模式：
 - 默认模式：对全部 25 题跑评估，输出报告
 - `--subset <doc_type>`：只跑指定主题的题目
-- `--compare <report1> <report2>`：对比两份报告，输出 delta
+- `--compare <report1> <report2>`：对比两份报告，输出 delta（delta > 0.05 为显著改进，< -0.05 为退步）
 
 ---
 
@@ -228,10 +229,44 @@ RAGAS 评估脚本，支持三种运行模式：
 | 切分策略 | HierarchicalNodeParser | MarkdownNodeParser | 父子节点分离，兼顾检索精度和生成上下文完整性 |
 | 混合检索融合 | RRF（Reciprocal Rank Fusion） | 加权线性融合 | RRF 对分数量纲不敏感，无需调参 |
 | 对话引擎 | CondensePlusContextChatEngine | SimpleChatEngine | 支持追问时自动压缩历史，避免 context 溢出 |
+| Reranker 接口 | 继承 BaseNodePostprocessor（POSTRET-003） | 鸭子类型 postprocess_nodes | LlamaIndex 异步路径（aquery/astream_chat）要求严格接口，鸭子类型导致 AttributeError |
 
 ---
 
-## 五、目录结构（目标状态）
+## 五、技术栈清单
+
+| 组件 | 库 | 版本约束 | 用途 |
+|------|----|----------|------|
+| Web UI | chainlit | latest | 对话界面 + 流式输出 |
+| 向量数据库 | chromadb | latest | 本地持久化向量存储 |
+| RAG 框架 | llama-index | latest | 核心 RAG 编排 |
+| Embedding | llama-index-embeddings-openai | >=0.6.0 | OpenAI 兼容 Embedding API |
+| LLM | llama-index-llms-openai-like | >=0.7.1 | 内网 OpenAI 兼容 LLM |
+| BM25 检索 | llama-index-retrievers-bm25 | >=0.7.1 | 关键词混合检索 |
+| Reranker | llama-index-postprocessor-flag-embedding-reranker | latest | BGE 重排序 |
+| Reranker 模型 | FlagEmbedding | <1.3 | 1.3.x 与 Python 3.13 不兼容 |
+| 向量存储适配 | llama-index-vector-stores-chroma | latest | ChromaDB 集成 |
+| 评估框架 | ragas | latest | RAGAS 四项指标评估 |
+| 配置管理 | python-dotenv | >=1.2.2 | .env 文件加载 |
+| Python 版本 | Python | >=3.13 | 项目最低要求 |
+| 包管理 | uv | - | 替代 pip，依赖锁定 |
+
+---
+
+## 六、技术债记录
+
+### [TD-001] main.py 为空壳文件
+`main.py` 仅包含 `print("Hello from my-rag!")` 占位代码，与项目实际入口（`app.py` / `build_index.py`）无关。建议删除或改为项目 CLI 统一入口。
+
+### [TD-002] FlagEmbedding 版本锁定
+`FlagEmbedding<1.3` 是为规避 Python 3.13 兼容性问题的临时约束。待 FlagEmbedding 官方修复后需解除版本上限。
+
+### [TD-003] data/docstore.json 未在目录结构中体现
+`INDEX-003` 增量更新机制依赖 `SimpleDocumentStore` 持久化到 `data/docstore.json`，但该文件未在目录结构文档中标注，可能导致误删。
+
+---
+
+## 七、目录结构（当前实际状态）
 
 ```
 my-rag/
@@ -246,7 +281,8 @@ my-rag/
 │   ├── 03_AI产品设计方法论.md
 │   ├── 04_核心技能与学习路径.md
 │   ├── 05_实战案例与面试指南.md
-│   └── architecture.md          # 本文件
+│   ├── architecture.md          # 本文件
+│   └── intent-routing-design.md # 路由设计文档
 ├── src/                         # 核心逻辑模块（INFRA-002 创建）
 │   ├── __init__.py
 │   ├── config.py                # 配置加载
@@ -261,7 +297,8 @@ my-rag/
 │       ├── baseline_report.json
 │       └── latest_report.json
 ├── data/
-│   └── chroma/                  # ChromaDB 向量数据（自动生成）
+│   ├── chroma/                  # ChromaDB 向量数据（自动生成）
+│   └── docstore.json            # SimpleDocumentStore 增量 hash 记录（自动生成）
 ├── app.py                       # Chainlit 入口（薄层）
 ├── build_index.py               # 索引构建入口（薄层）
 ├── init.sh                      # 幂等性启动脚本
@@ -269,5 +306,6 @@ my-rag/
 ├── .env.example                 # 配置模板
 ├── pyproject.toml               # Python 依赖
 ├── AGENT.md                     # AI 协作路由表
+├── main.py                      # 占位文件（TD-001，待清理）
 └── README.md                    # 快速上手指南
 ```

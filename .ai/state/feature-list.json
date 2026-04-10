@@ -488,6 +488,108 @@
         "异步路径验证：asyncio.run(qe.aquery('测试')) 不再抛出 AttributeError: apostprocess_nodes",
         "两处实例化代码（engine.py 第 296 行和第 740 行附近）无需修改，行为与修复前一致"
       ]
+    },
+    {
+      "task_id": "INTENT-001",
+      "description": "新建 src/intent.py，实现 classify_intent 异步函数：接收用户消息和 llm 实例，通过 LLM 调用判断意图，返回 Literal['KNOWLEDGE', 'CHITCHAT']；调用失败时降级返回 fallback（默认 'KNOWLEDGE'）；响应解析容错，取第一个单词大小写不敏感匹配",
+      "priority": "1-High",
+      "status": "completed",
+      "verification": "uv run python -c \"from src.intent import classify_intent; print('模块导入成功')\"",
+      "metadata": {
+        "files_affected": [
+          "src/intent.py"
+        ],
+        "modules": [
+          "intent"
+        ],
+        "phase": "8-意图路由",
+        "depends_on": []
+      },
+      "acceptance_criteria": [
+        "classify_intent('你好', llm) 返回 'CHITCHAT'",
+        "classify_intent('RAG和Fine-tuning怎么选', llm) 返回 'KNOWLEDGE'",
+        "classify_intent('帮我总结AI趋势', llm) 返回 'KNOWLEDGE'（边界模糊默认知识库）",
+        "分类器抛出异常时返回 'KNOWLEDGE' 而非崩溃",
+        "响应解析容错：取返回内容第一个单词，大小写不敏感，匹配失败降级为 'KNOWLEDGE'"
+      ]
+    },
+    {
+      "task_id": "INTENT-002",
+      "description": "在 src/config.py 中新增两个配置项：INTENT_CLASSIFY_ENABLED（bool，默认 True，可通过 .env 设为 false 关闭分类器）和 CHITCHAT_SYSTEM_PROMPT（str，有合理默认值，可通过 .env 覆盖）；同步更新 .env.example 添加对应配置项说明",
+      "priority": "1-High",
+      "status": "pending",
+      "verification": "uv run python -c \"from src.config import settings; assert hasattr(settings, 'INTENT_CLASSIFY_ENABLED'); assert hasattr(settings, 'CHITCHAT_SYSTEM_PROMPT'); print('配置项验证通过')\"",
+      "metadata": {
+        "files_affected": [
+          "src/config.py",
+          ".env.example"
+        ],
+        "modules": [
+          "config"
+        ],
+        "phase": "8-意图路由",
+        "depends_on": []
+      },
+      "acceptance_criteria": [
+        "settings.INTENT_CLASSIFY_ENABLED 默认为 True，可通过 .env 设为 false 关闭",
+        "settings.CHITCHAT_SYSTEM_PROMPT 有合理默认值（友好专业的 AI 产品顾问助手定位），可通过 .env 覆盖",
+        ".env.example 新增 INTENT_CLASSIFY_ENABLED 和 CHITCHAT_SYSTEM_PROMPT 两项及注释说明"
+      ]
+    },
+    {
+      "task_id": "INTENT-003",
+      "description": "改造 app.py 的 on_message 函数接入意图路由：在消息处理入口调用 classify_intent，KNOWLEDGE 走现有 CondensePlusContextChatEngine 检索链，CHITCHAT 走 LLM 直答路径（携带轻量对话历史）；在 cl.user_session 中额外维护 chat_history 列表（最多 10 轮），两条路径均写入，保证跨路径上下文连贯；INTENT_CLASSIFY_ENABLED=false 时跳过分类直接走知识库路径",
+      "priority": "1-High",
+      "status": "pending",
+      "verification": "手动测试：(1)发送'你好'回复自然不出现'知识库中没有相关信息'；(2)发送'RAG怎么选型'回复包含来源引用；(3)发送'刚才说的第二点展开讲讲'能正确理解跨路径上下文；(4)设置INTENT_CLASSIFY_ENABLED=false后所有消息走知识库路径",
+      "metadata": {
+        "files_affected": [
+          "app.py"
+        ],
+        "modules": [
+          "chat",
+          "intent"
+        ],
+        "phase": "8-意图路由",
+        "depends_on": [
+          "INTENT-001",
+          "INTENT-002"
+        ]
+      },
+      "acceptance_criteria": [
+        "发送'你好'，回复自然，不出现'知识库中没有相关信息'字样",
+        "发送'RAG怎么选型'，回复包含来源引用（source_nodes 不为空）",
+        "发送'刚才说的第二点展开讲讲'，能正确理解上下文（跨路径历史连贯）",
+        "INTENT_CLASSIFY_ENABLED=false 时，所有消息走知识库路径，行为与改造前完全一致",
+        "chat_history 最多保留最近 10 轮，两条路径的回答均写入"
+      ]
+    },
+    {
+      "task_id": "INTENT-004",
+      "description": "新建 eval/test_intent.py：端到端测试意图路由功能，覆盖三个核心场景：(1)专业问题走检索路径并返回来源引用；(2)闲聊走直答路径且回复不含'知识库'字样；(3)分类器调用失败时降级为 KNOWLEDGE 路径，主流程不中断；测试脚本可独立运行，输出 PASS/FAIL 结论",
+      "priority": "2-Medium",
+      "status": "pending",
+      "verification": "uv run python eval/test_intent.py",
+      "metadata": {
+        "files_affected": [
+          "eval/test_intent.py"
+        ],
+        "modules": [
+          "eval",
+          "intent"
+        ],
+        "phase": "8-意图路由",
+        "depends_on": [
+          "INTENT-001",
+          "INTENT-002",
+          "INTENT-003"
+        ]
+      },
+      "acceptance_criteria": [
+        "覆盖专业问题走检索、闲聊走直答、分类器失败降级三个场景",
+        "测试脚本可独立运行（uv run python eval/test_intent.py），输出 PASS/FAIL 结论",
+        "每个测试用例输出明确的断言说明，便于定位失败原因"
+      ]
     }
   ]
 }
