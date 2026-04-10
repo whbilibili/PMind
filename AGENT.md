@@ -28,7 +28,8 @@
 | 文件 | 说明 | 读取时机 |
 |------|------|----------|
 | `@docs/architecture.md` | 系统架构图（Mermaid）与核心模块职责描述 | 了解全局模块依赖时查阅；架构变更时必须更新 |
-| `@docs/intent-routing-design.md` | **意图路由功能设计方案**（待实现）。包含架构图、分类器设计、文件改动清单、任务拆解 | 实现 INTENT-001~004 前必读 |
+| `@docs/intent-routing-design.md` | 意图路由功能设计方案（已实现，INTENT-001~004 全部完成） | 了解意图路由设计背景时查阅 |
+| `@docs/knowledge/` | **知识库原始文档目录**（DOCS_DIR 指向此处）。⚠️ 只放需要被向量化的文档，工程文档放 docs/ 根目录 | 新增知识库文档时放入此目录，然后运行 build_index.py |
 | `@README.md` | 项目快速上手指南，包含启动命令和常见问题 | 环境搭建时查阅 |
 
 ### 3. 核心源码 (Source Code) — 💻 按需修改
@@ -41,11 +42,11 @@
 | `src/indexer.py` | 索引构建逻辑，包含分层切分、元数据注入、增量更新 | ✅ 已完成 |
 | `src/engine.py` | 查询引擎加载，包含混合检索、Reranker、路由器、ChatEngine | ✅ 已完成（含 POSTRET-003 缺陷修复） |
 | `src/prompts.py` | 动态 Prompt 片段，按 doc_type 差异化注入 | ✅ 已完成 |
-| `src/intent.py` | **【待创建】** 意图分类器（INTENT-001） | 待实现 |
-| `docs/` | 知识库文档目录（5 篇 Markdown，不要修改） | ✅ 稳定 |
+| `src/intent.py` | 意图分类器，`classify_intent()` 异步函数，异常自动降级为 KNOWLEDGE | ✅ 已完成（INTENT-001） |
+| `docs/knowledge/` | 知识库原始文档目录（5 篇 Markdown，DOCS_DIR 指向此处，不要修改） | ✅ 稳定 |
 | `eval/eval_dataset.json` | 25 题评估集，手工编写 | ✅ 已完成 |
 | `eval/run_eval.py` | RAGAS 评估脚本，支持 baseline/compare 模式 | ✅ 已完成 |
-| `eval/test_intent.py` | **【待创建】** 意图路由端到端测试（INTENT-004） | 待实现 |
+| `eval/test_intent.py` | 意图路由端到端测试，3 Suite 共 14 个用例，全部通过 | ✅ 已完成（INTENT-004） |
 | `eval/reports/` | 评估报告存储目录 | ✅ 已创建 |
 | `data/chroma/` | ChromaDB 向量数据（自动生成，不要手动修改） | ✅ 稳定 |
 
@@ -95,7 +96,7 @@ INTENT-001 (意图分类器) ← 新增，见 docs/intent-routing-design.md
 ## 🔐 角色访问控制 (RBAC)
 
 **如果你的角色是 [编码执行者 / Coding Agent]**：
-- 禁止索引 `docs/` 目录下的知识库文档（01_AI趋势总览.md 等），除非 feature-list.json 中明确要求
+- 禁止索引 `docs/knowledge/` 目录下的知识库文档（01_AI趋势总览.md 等），除非 feature-list.json 中明确要求
 - 专注于你当前锁定的 Task ID，不要跨任务修改文件
 - 每完成一个 Task，立即更新 `feature-list.json` 中该任务的 `status` 为 `"completed"`
 - 遇到卡点，在 `progress.txt` 的 `[Blockers & Solutions]` 中记录，不要静默失败
@@ -120,5 +121,5 @@ INTENT-001 (意图分类器) ← 新增，见 docs/intent-routing-design.md
 | Phase 5: 检索后优化 | 3 | 3 | 0 | 0 |
 | Phase 6: 生成层优化 | 3 | 3 | 0 | 0 |
 | Phase 7: 评估体系 | 3 | 3 | 0 | 0 |
-| Phase 8: 意图路由（新增） | 4 | 0 | 0 | 4 |
-| **合计** | **23** | **19** | **0** | **4** |
+| Phase 8: 意图路由 | 4 | 4 | 0 | 0 |
+| **合计** | **23** | **23** | **0** | **0** |
