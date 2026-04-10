@@ -540,7 +540,7 @@
       "task_id": "INTENT-003",
       "description": "改造 app.py 的 on_message 函数接入意图路由：在消息处理入口调用 classify_intent，KNOWLEDGE 走现有 CondensePlusContextChatEngine 检索链，CHITCHAT 走 LLM 直答路径（携带轻量对话历史）；在 cl.user_session 中额外维护 chat_history 列表（最多 10 轮），两条路径均写入，保证跨路径上下文连贯；INTENT_CLASSIFY_ENABLED=false 时跳过分类直接走知识库路径",
       "priority": "1-High",
-      "status": "pending",
+      "status": "completed",
       "verification": "手动测试：(1)发送'你好'回复自然不出现'知识库中没有相关信息'；(2)发送'RAG怎么选型'回复包含来源引用；(3)发送'刚才说的第二点展开讲讲'能正确理解跨路径上下文；(4)设置INTENT_CLASSIFY_ENABLED=false后所有消息走知识库路径",
       "metadata": {
         "files_affected": [
