@@ -461,6 +461,7 @@
     },
     {
       "task_id": "POSTRET-003",
+      "verified": true,
       "description": "修复 src/engine.py 中 _BGEReranker 类：将其改为继承 BaseNodePostprocessor（from llama_index.core.postprocessor.types import BaseNodePostprocessor），将现有的 postprocess_nodes 方法重命名为 _postprocess_nodes 以实现抽象接口，并适配 Pydantic BaseModel 约束（添加 model_config = ConfigDict(arbitrary_types_allowed=True)，将 _model 和 _top_n 私有属性改为 Pydantic PrivateAttr）",
       "priority": "1-High",
       "status": "completed",
@@ -491,6 +492,7 @@
     },
     {
       "task_id": "INTENT-001",
+      "verified": true,
       "description": "新建 src/intent.py，实现 classify_intent 异步函数：接收用户消息和 llm 实例，通过 LLM 调用判断意图，返回 Literal['KNOWLEDGE', 'CHITCHAT']；调用失败时降级返回 fallback（默认 'KNOWLEDGE'）；响应解析容错，取第一个单词大小写不敏感匹配",
       "priority": "1-High",
       "status": "completed",
@@ -515,6 +517,7 @@
     },
     {
       "task_id": "INTENT-002",
+      "verified": true,
       "description": "在 src/config.py 中新增两个配置项：INTENT_CLASSIFY_ENABLED（bool，默认 True，可通过 .env 设为 false 关闭分类器）和 CHITCHAT_SYSTEM_PROMPT（str，有合理默认值，可通过 .env 覆盖）；同步更新 .env.example 添加对应配置项说明",
       "priority": "1-High",
       "status": "completed",
@@ -538,6 +541,7 @@
     },
     {
       "task_id": "INTENT-003",
+      "verified": true,
       "description": "改造 app.py 的 on_message 函数接入意图路由：在消息处理入口调用 classify_intent，KNOWLEDGE 走现有 CondensePlusContextChatEngine 检索链，CHITCHAT 走 LLM 直答路径（携带轻量对话历史）；在 cl.user_session 中额外维护 chat_history 列表（最多 10 轮），两条路径均写入，保证跨路径上下文连贯；INTENT_CLASSIFY_ENABLED=false 时跳过分类直接走知识库路径",
       "priority": "1-High",
       "status": "completed",
@@ -566,6 +570,7 @@
     },
     {
       "task_id": "INTENT-004",
+      "verified": true,
       "description": "新建 eval/test_intent.py：端到端测试意图路由功能，覆盖三个核心场景：(1)专业问题走检索路径并返回来源引用；(2)闲聊走直答路径且回复不含'知识库'字样；(3)分类器调用失败时降级为 KNOWLEDGE 路径，主流程不中断；测试脚本可独立运行，输出 PASS/FAIL 结论",
       "priority": "2-Medium",
       "status": "completed",

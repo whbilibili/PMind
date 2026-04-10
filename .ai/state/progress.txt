@@ -1,10 +1,29 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-10
-# 当前阶段：全部 23 个任务已完成（含 Phase 8 意图路由）🎉
+# 当前阶段：全部 23 个任务已完成，代码审计全部通过 ✅🎉
 
 ---
 
 ### [Current Focus]
+
+**🎉 代码审计通过！所有 23 个任务已完成并经过审计验证。**
+
+审计结论（2026-04-10）：
+- 审计范围：POSTRET-003 + INTENT-001~004 + EVAL-002/003（共 6 个 Task，10 个检查点）
+- 结果：10/10 PASSED，无阻断性问题
+- 唯一非阻断观察（OBS-001）：src/config.py 第53行 DOCS_DIR 默认值为 './docs'，建议同步为 './docs/knowledge'
+- 缺陷工单 ISS-20260409-RNK 已关闭（resolved）
+- 详细报告：docs/audit-report.md
+
+### [Next Steps]
+
+**所有任务已完成，审计已通过。建议后续优化方向：**
+
+1. **修复 OBS-001（低优先级）**：将 src/config.py 第53行 `DOCS_DIR` 默认值从 `"./docs"` 改为 `"./docs/knowledge"`，与 .env.example 保持一致
+2. **修复 TD-001**：删除遗留的 main.py（如存在）
+3. **修复 TD-004**：修复 init.sh 端口检查 bug（lsof 多行 PID 解析失败）
+4. **手动验收测试**：启动服务，发送"你好"验证闲聊路径，发送"RAG怎么选型"验证知识库路径
+5. **运行完整 RAGAS 评估**：`uv run python eval/run_eval.py` 生成真实 baseline 报告
 
 **所有任务已完成！最后完成：INTENT-004（端到端测试，14/14 通过）**
 

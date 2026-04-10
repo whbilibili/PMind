@@ -1,0 +1,98 @@
+{
+  "audit_session": "2026-04-10",
+  "auditor": "Lead Code Auditor & QA",
+  "scope": "Phase 8 意图路由（INTENT-001~004）+ POSTRET-003 Reranker 修复 + EVAL-002/003 评估体系",
+  "base_commit": "720aa8e",
+  "head_commit": "HEAD",
+  "checks": [
+    {
+      "check_id": "CHK-001",
+      "description": "【静态审查】src/intent.py — 意图分类器核心逻辑：异常降级、响应容错、Prompt 设计、Literal 类型返回",
+      "target_files": ["src/intent.py"],
+      "task_ids": ["INTENT-001"],
+      "status": "passed",
+      "notes": "Prompt 保守策略正确，异常降级宽泛捕获，容错解析逻辑无误，日志级别合理"
+    },
+    {
+      "check_id": "CHK-002",
+      "description": "【静态审查】src/config.py — 新增 INTENT_CLASSIFY_ENABLED / CHITCHAT_SYSTEM_PROMPT 配置项，类型、默认值、env 映射是否正确；.env.example 同步更新",
+      "target_files": ["src/config.py", ".env.example"],
+      "task_ids": ["INTENT-002"],
+      "status": "passed",
+      "notes": "⚠️ 轻微观察（非阻断）：src/config.py 第53行 DOCS_DIR 默认值仍为 './docs'，.env.example 已更新为 './docs/knowledge'，建议后续同步"
+    },
+    {
+      "check_id": "CHK-003",
+      "description": "【静态审查】app.py — on_message 意图路由改造：分流逻辑、chat_history 维护（最多10轮）、CHITCHAT 直答路径、KNOWLEDGE 检索路径、ENABLED=false 降级",
+      "target_files": ["app.py"],
+      "task_ids": ["INTENT-003"],
+      "status": "passed",
+      "notes": "分流逻辑防御性编程到位，chat_history 维护正确，两条路径均写入，异常处理完整"
+    },
+    {
+      "check_id": "CHK-004",
+      "description": "【静态审查】src/engine.py — POSTRET-003 修复：_BGEReranker 和 _ChildToParentPromoter 是否正确继承 BaseNodePostprocessor，PrivateAttr 适配，_postprocess_nodes 抽象方法实现",
+      "target_files": ["src/engine.py"],
+      "task_ids": ["POSTRET-003"],
+      "status": "passed",
+      "notes": "两个类均正确继承，Pydantic v2 适配完整，sigmoid 转换正确"
+    },
+    {
+      "check_id": "CHK-005",
+      "description": "【动态测试】模块导入验证：src/intent.py、src/config.py 新配置项、src/engine.py 修复后的 load_query_engine 均可正常导入",
+      "target_files": ["src/intent.py", "src/config.py", "src/engine.py"],
+      "task_ids": ["INTENT-001", "INTENT-002", "POSTRET-003"],
+      "status": "passed",
+      "notes": "三模块导入全部成功，退出码 0"
+    },
+    {
+      "check_id": "CHK-006",
+      "description": "【动态测试】eval/test_intent.py 端到端测试：运行全部 14 个用例，验证 PASS/FAIL 结论",
+      "target_files": ["eval/test_intent.py"],
+      "task_ids": ["INTENT-004"],
+      "status": "passed",
+      "notes": "14/14 通过，退出码 0，Suite 1/2/3 全覆盖"
+    },
+    {
+      "check_id": "CHK-007",
+      "description": "【静态审查】eval/run_eval.py — RAGAS 评估脚本：4项指标、--subset 参数、--compare 对比模式、报告输出格式",
+      "target_files": ["eval/run_eval.py"],
+      "task_ids": ["EVAL-002", "EVAL-003"],
+      "status": "passed",
+      "notes": "sys.path 修复正确，--subset/--compare 逻辑正确，RAGAS 兼容性处理符合决策17"
+    },
+    {
+      "check_id": "CHK-008",
+      "description": "【安全审查】全局扫描：API_KEY 硬编码泄露风险、.env 是否在 .gitignore、敏感配置是否暴露在日志/注释中",
+      "target_files": ["src/config.py", "app.py", "src/intent.py", ".env.example", ".gitignore"],
+      "task_ids": ["INFRA-001"],
+      "status": "passed",
+      "notes": "无硬编码密钥，.env 在 .gitignore，日志不记录敏感信息"
+    },
+    {
+      "check_id": "CHK-009",
+      "description": "【架构审查】依赖关系与循环导入：src/ 各模块间依赖是否单向，intent.py 是否引入了不必要的重量级依赖",
+      "target_files": ["src/intent.py", "src/config.py", "src/engine.py", "app.py"],
+      "task_ids": ["INFRA-002"],
+      "status": "passed",
+      "notes": "依赖严格单向，src/intent.py 无 src.* 依赖，架构边界清晰"
+    },
+    {
+      "check_id": "CHK-010",
+      "description": "【验收标准核查】逐条对照 INTENT-001~004 + POSTRET-003 的 acceptance_criteria，确认每条均已满足",
+      "target_files": ["src/intent.py", "src/config.py", "app.py", "eval/test_intent.py", "src/engine.py"],
+      "task_ids": ["INTENT-001", "INTENT-002", "INTENT-003", "INTENT-004", "POSTRET-003"],
+      "status": "passed",
+      "notes": "所有 acceptance_criteria 逐条满足，详见 audit-report.md CHK-010 章节"
+    }
+  ],
+  "verdict": "passed",
+  "non_blocking_observations": [
+    {
+      "id": "OBS-001",
+      "file": "src/config.py",
+      "line": 53,
+      "description": "DOCS_DIR 默认值为 './docs'，与 .env.example 中的 './docs/knowledge' 不一致。建议同步为 './docs/knowledge'，避免未配置 .env 时误索引工程文档。"
+    }
+  ]
+}

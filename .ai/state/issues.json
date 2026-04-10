@@ -22,8 +22,10 @@
       "root_cause": "llama-index-core 0.14.20 在 BaseNodePostprocessor 中新增了异步接口 apostprocess_nodes（async）和 _apostprocess_nodes（async），框架在异步查询路径下会调用这两个方法。_BGEReranker 是一个纯 Python 自定义类，未继承 BaseNodePostprocessor，因此只有手动实现的同步 postprocess_nodes 方法，完全缺失异步接口。当查询引擎走异步路径时，框架调用 apostprocess_nodes 失败。根本原因是：自定义 Postprocessor 采用了鸭子类型（duck typing）而非继承抽象基类，在框架版本升级新增接口后立即失效。",
       "fix_blueprint": "将 _BGEReranker 改为继承 BaseNodePostprocessor（from llama_index.core.postprocessor.types import BaseNodePostprocessor），并将现有的 postprocess_nodes 方法重命名为 _postprocess_nodes（即实现抽象方法 _postprocess_nodes）。继承后，父类的 postprocess_nodes、apostprocess_nodes、_apostprocess_nodes 均自动可用，无需手动实现异步方法。注意：_postprocess_nodes 的签名需与抽象方法一致（nodes, query_bundle=None），且类需满足 Pydantic BaseModel 的约束（model_config = ConfigDict(arbitrary_types_allowed=True)，将 _model 和 _top_n 改为 Pydantic Field 或在 model_config 中允许任意类型）。两处实例化代码（第 296 行和第 740 行）无需修改。"
     },
-    "status": "promoted_to_task",
+    "status": "resolved",
     "promoted_to": "POSTRET-003",
-    "promoted_at": "2026-04-09"
+    "promoted_at": "2026-04-09",
+    "resolution_date": "2026-04-10",
+    "resolution_note": "POSTRET-003 审计通过（CHK-004/CHK-005）。_BGEReranker 和 _ChildToParentPromoter 均已继承 BaseNodePostprocessor，Pydantic v2 PrivateAttr 适配完整，异步路径 AttributeError 已消除。"
   }
 ]
