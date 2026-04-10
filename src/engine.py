@@ -43,7 +43,9 @@ from llama_index.core import VectorStoreIndex, Settings, StorageContext
 from llama_index.core.chat_engine import CondensePlusContextChatEngine
 from llama_index.core.memory import ChatMemoryBuffer
 from llama_index.core.postprocessor import LongContextReorder
+from llama_index.core.postprocessor.types import BaseNodePostprocessor
 from llama_index.core.retrievers import AutoMergingRetriever, QueryFusionRetriever
+from pydantic import ConfigDict, PrivateAttr
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
 from llama_index.core.query_engine import RetrieverQueryEngine, RouterQueryEngine, TransformQueryEngine
 from llama_index.core.indices.query.query_transform.base import HyDEQueryTransform
@@ -476,7 +478,7 @@ class _RouterEngineWithMetadata:
         return getattr(self._engine, name)
 
 
-class _BGEReranker:
+class _BGEReranker(BaseNodePostprocessor):
     """
     BGE Reranker 后处理器（POSTRET-001）。
 
@@ -490,15 +492,32 @@ class _BGEReranker:
     CrossEncoder 随 llama-index-embeddings-huggingface 已安装，无额外依赖。
 
     模型首次运行自动从 HuggingFace 下载（约 1.1GB），缓存在 ~/.cache/huggingface/。
+
+    修复说明（POSTRET-003 / ISS-20260409-RNK）：
+    llama-index-core 0.14.20 在 BaseNodePostprocessor 中新增了异步接口
+    apostprocess_nodes / _apostprocess_nodes，框架在异步查询路径下会调用这两个方法。
+    原实现采用鸭子类型，缺失上述接口导致 AttributeError。
+    现改为继承 BaseNodePostprocessor，父类自动提供所有同步/异步入口。
     """
 
-    def __init__(self, model_name: str = "BAAI/bge-reranker-base", top_n: int = 6):
+    # Pydantic v2 配置：允许 CrossEncoder 等非 Pydantic 类型作为私有属性
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    # 私有属性：不参与 Pydantic 字段校验，在 __init__ 中手动赋值
+    _model: object = PrivateAttr()
+    _top_n: int = PrivateAttr()
+
+    def __init__(self, model_name: str = "BAAI/bge-reranker-base", top_n: int = 6, **kwargs):
+        # 必须先调用父类 __init__（BaseNodePostprocessor 是 Pydantic BaseModel）
+        super().__init__(**kwargs)
         from sentence_transformers import CrossEncoder
         self._model = CrossEncoder(model_name)
         self._top_n = top_n
         logger.info(f"BGE Reranker 加载完成：{model_name}")
 
-    def postprocess_nodes(self, nodes, query_bundle=None):
+    def _postprocess_nodes(self, nodes, query_bundle=None):
+        """实现 BaseNodePostprocessor 的抽象方法。父类的 postprocess_nodes /
+        apostprocess_nodes / _apostprocess_nodes 均通过此方法驱动。"""
         from llama_index.core.schema import NodeWithScore
 
         if not nodes:
@@ -514,10 +533,10 @@ class _BGEReranker:
         scores = self._model.predict(pairs)
 
         # 将 reranker 分数注入节点，并记录 debug 日志
+        import math
         scored_nodes = []
         for node, score in zip(nodes, scores):
             # CrossEncoder 输出 logit，转换为 sigmoid 概率 [0,1]
-            import math
             prob = 1.0 / (1.0 + math.exp(-float(score)))
             new_node = NodeWithScore(node=node.node, score=prob)
             logger.debug(f"[Reranker] node={node.node.node_id[:8]}... score={prob:.4f}")
@@ -569,7 +588,7 @@ class _HyDEQueryEngineWrapper:
         return getattr(self._base_engine, name)
 
 
-class _ChildToParentPromoter:
+class _ChildToParentPromoter(BaseNodePostprocessor):
     """
     后处理器：将 AutoMerging 后仍残留的子节点提升为父节点。
 
@@ -578,13 +597,28 @@ class _ChildToParentPromoter:
     2. 将子节点替换为父节点，并在父节点 metadata 中注入 merged_from_children 字段
     3. 去重（多个子节点可能指向同一父节点）
     4. 按分数降序排列，截取 top_k 个
+
+    修复说明（POSTRET-003 / ISS-20260409-RNK）：
+    与 _BGEReranker 同理，改为继承 BaseNodePostprocessor，
+    父类自动提供 apostprocess_nodes / _apostprocess_nodes 异步接口。
     """
 
-    def __init__(self, parent_docstore: SimpleDocumentStore, top_k: int):
+    # Pydantic v2 配置：允许 SimpleDocumentStore 等非 Pydantic 类型作为私有属性
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    # 私有属性：不参与 Pydantic 字段校验，在 __init__ 中手动赋值
+    _docstore: object = PrivateAttr()
+    _top_k: int = PrivateAttr()
+
+    def __init__(self, parent_docstore: SimpleDocumentStore, top_k: int, **kwargs):
+        # 必须先调用父类 __init__（BaseNodePostprocessor 是 Pydantic BaseModel）
+        super().__init__(**kwargs)
         self._docstore = parent_docstore
         self._top_k = top_k
 
-    def postprocess_nodes(self, nodes, query_bundle=None):
+    def _postprocess_nodes(self, nodes, query_bundle=None):
+        """实现 BaseNodePostprocessor 的抽象方法。父类的 postprocess_nodes /
+        apostprocess_nodes / _apostprocess_nodes 均通过此方法驱动。"""
         from llama_index.core.schema import NodeWithScore
 
         seen_ids: dict = {}   # node_id -> NodeWithScore（去重）

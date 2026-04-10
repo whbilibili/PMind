@@ -458,6 +458,36 @@
         "输出格式：指标名 | baseline | latest | delta | 状态（✅改进/⚠️持平/❌退步）",
         "delta > 0.05 判定为显著改进，< -0.05 判定为退步"
       ]
+    },
+    {
+      "task_id": "POSTRET-003",
+      "description": "修复 src/engine.py 中 _BGEReranker 类：将其改为继承 BaseNodePostprocessor（from llama_index.core.postprocessor.types import BaseNodePostprocessor），将现有的 postprocess_nodes 方法重命名为 _postprocess_nodes 以实现抽象接口，并适配 Pydantic BaseModel 约束（添加 model_config = ConfigDict(arbitrary_types_allowed=True)，将 _model 和 _top_n 私有属性改为 Pydantic PrivateAttr）",
+      "priority": "1-High",
+      "status": "completed",
+      "verification": "source .venv/bin/activate && python3 -c \"from src.engine import load_query_engine; import asyncio; qe = load_query_engine(); r = asyncio.run(qe.aquery('如何设计AI功能的评估体系')); print([f'{n.score:.3f}' for n in r.source_nodes]); print('异步路径验证通过')\"",
+      "metadata": {
+        "files_affected": [
+          "src/engine.py"
+        ],
+        "modules": [
+          "engine",
+          "reranker"
+        ],
+        "phase": "5-检索后优化",
+        "depends_on": [
+          "POSTRET-001",
+          "POSTRET-002"
+        ],
+        "source_issue_id": "ISS-20260409-RNK"
+      },
+      "acceptance_criteria": [
+        "_BGEReranker 继承 BaseNodePostprocessor，不再使用鸭子类型",
+        "实现 _postprocess_nodes(self, nodes, query_bundle=None) 抽象方法，逻辑与原 postprocess_nodes 完全一致",
+        "类定义中添加 model_config = ConfigDict(arbitrary_types_allowed=True)，_model 和 _top_n 改用 PrivateAttr()",
+        "同步路径验证：qe.query('测试') 正常返回 source_nodes",
+        "异步路径验证：asyncio.run(qe.aquery('测试')) 不再抛出 AttributeError: apostprocess_nodes",
+        "两处实例化代码（engine.py 第 296 行和第 740 行附近）无需修改，行为与修复前一致"
+      ]
     }
   ]
 }

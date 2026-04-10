@@ -1,14 +1,22 @@
 # RAG 系统优化工程 · 进度追踪器
 # 最后更新：2026-04-09
-# 当前阶段：全部 18 个任务已完成 🎉
+# 当前阶段：全部 19 个任务已完成（含缺陷修复）🎉
 
 ---
 
 ### [Current Focus]
 
-**所有任务已完成！**
+**所有任务已完成！最后完成：POSTRET-003（缺陷修复）**
 
-本次 Session 完成的任务（7个）：
+来源：缺陷工单 ISS-20260409-RNK（promoted_to_task → completed）。
+
+修复范围（实际比工单预估更广）：
+- `src/engine.py:481` — `_BGEReranker` 改为继承 `BaseNodePostprocessor` ✅
+- `src/engine.py:591` — `_ChildToParentPromoter` 同样改为继承 `BaseNodePostprocessor` ✅
+- 两个类均添加 `model_config = ConfigDict(arbitrary_types_allowed=True)` 和 `PrivateAttr`
+- 两个类的 `postprocess_nodes` 均重命名为 `_postprocess_nodes`（实现抽象方法）
+
+上次 Session 完成的任务（7个）：
 - POSTRET-002：LongContextReorder 后处理器
 - GEN-001：多轮对话历史（CondensePlusContextChatEngine）
 - GEN-002：流式输出（astream_chat + async_response_gen）
@@ -40,6 +48,12 @@ ragas 0.4.3 的 collections 指标（Faithfulness 等）使用不同基类，与
 解决方案：使用旧版指标（ragas.metrics._faithfulness 等），配合 LangchainLLMWrapper。
 死胡同：不要使用 ragas.metrics.collections 的新版指标，它们与 evaluate() 不兼容。
 
+**决策 18：POSTRET-003 修复范围扩展**
+工单 ISS-20260409-RNK 原本只指向 _BGEReranker，但实际修复时发现 _ChildToParentPromoter
+同样采用鸭子类型，在异步路径下会触发相同的 AttributeError。
+两个类均一并修复，统一继承 BaseNodePostprocessor，使用 PrivateAttr 适配 Pydantic v2。
+原则：凡是挂入 node_postprocessors 的自定义类，必须继承 BaseNodePostprocessor，禁止鸭子类型。
+
 ---
 
 ### [Blockers & Solutions]
@@ -53,22 +67,31 @@ ragas 0.4.3 的 collections 指标（Faithfulness 等）使用不同基类，与
           配合 LangchainLLMWrapper 设置 LLM。
 死胡同：不要尝试使用 llm_factory + collections 指标的组合，两者不兼容。
 
+**已知卡点 8：llama-index-core 0.14.20 异步接口变更（已解决）**
+问题：框架新增 apostprocess_nodes / _apostprocess_nodes 异步接口，
+      自定义 postprocessor 若不继承 BaseNodePostprocessor 则缺失这两个方法，
+      在异步查询路径（aquery / astream_chat）下抛出 AttributeError。
+解决方案：所有自定义 postprocessor 必须继承 BaseNodePostprocessor，
+          实现 _postprocess_nodes 抽象方法，父类自动提供所有同步/异步入口。
+死胡同：不要手动实现 apostprocess_nodes，维护成本高且容易遗漏。
+
 ---
 
 ### [Next Steps]
 
-**所有 18 个任务已全部完成！**
+**所有 19 个任务已全部完成（含缺陷修复 POSTRET-003）！**
 
 项目完成情况：
 - Phase 1（基础设施重构）：INFRA-001 ✅ INFRA-002 ✅
 - Phase 2（索引层优化）：INDEX-001 ✅ INDEX-002 ✅ INDEX-003 ✅
 - Phase 3（检索层优化）：RETRIEVAL-001 ✅ RETRIEVAL-002 ✅ RETRIEVAL-003 ✅
 - Phase 4（查询优化）：QUERY-001 ✅ QUERY-002 ✅
-- Phase 5（检索后优化）：POSTRET-001 ✅ POSTRET-002 ✅
+- Phase 5（检索后优化）：POSTRET-001 ✅ POSTRET-002 ✅ POSTRET-003 ✅
 - Phase 6（生成层优化）：GEN-001 ✅ GEN-002 ✅ GEN-003 ✅
 - Phase 7（评估体系）：EVAL-001 ✅ EVAL-002 ✅ EVAL-003 ✅
 
-如需继续优化，建议：
-1. 运行完整的 RAGAS 评估（所有 20 题）生成真实 baseline
+POSTRET-003 已完成，_BGEReranker 和 _ChildToParentPromoter 均已修复，
+同步/异步查询路径均验证通过。如需继续优化，建议：
+1. 运行完整的 RAGAS 评估（所有 25 题）生成真实 baseline
 2. 基于 baseline 数据分析哪些指标最需要改进
 3. 针对性优化（如改进 context_precision 可调整 TOP_K 或 SIMILARITY_CUTOFF）
